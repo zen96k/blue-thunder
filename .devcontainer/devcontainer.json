@@ -1,0 +1,44 @@
+{
+  "name": "blue-thunder",
+  "image": "mcr.microsoft.com/devcontainers/base:ubuntu",
+  "features": {
+    "ghcr.io/devcontainers/features/docker-in-docker": {
+      "moby": "false"
+    },
+    "ghcr.io/devcontainers-extra/features/mise": {}
+  },
+  "init": true,
+  "forwardPorts": [3000],
+  "mounts": [
+    "source=${localEnv:HOME}/.zsh_history,target=/home/vscode/.zsh_history,type=bind"
+  ],
+  "containerEnv": {
+    "CLAUDE_CONFIG_DIR": "${containerWorkspaceFolder}/.devcontainer/.claude",
+    "CODEX_HOME": "${containerWorkspaceFolder}/.devcontainer/.codex",
+    "TZ": "Asia/Tokyo"
+  },
+  "remoteEnv": {
+    "PATH": "/home/vscode/.local/share/mise/shims:/home/vscode/.local/bin:${containerEnv:PATH}"
+  },
+  "customizations": {
+    "vscode": {
+      "extensions": [
+        "anthropic.claude-code",
+        "dbaeumer.vscode-eslint",
+        "eamodio.gitlens",
+        "esbenp.prettier-vscode",
+        "MS-CEINTL.vscode-language-pack-ja",
+        "openai.chatgpt",
+        "vscode-icons-team.vscode-icons",
+        "Vue.volar"
+      ],
+      "settings": {
+        "terminal.integrated.gpuAcceleration": "off"
+      }
+    }
+  },
+  "onCreateCommand": "bash .devcontainer/scripts/on_create_command.sh",
+  "postStartCommand": "bash .devcontainer/scripts/post_start_command.sh",
+  "postAttachCommand": "bash .devcontainer/scripts/post_attach_command.sh",
+  "waitFor": "postStartCommand"
+}

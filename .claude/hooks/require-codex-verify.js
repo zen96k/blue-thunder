@@ -1,0 +1,482 @@
+// Stop フックで、調べた内容を Codex で検証せずに返答を終えようとしたら止める
+// 判定：最後のユーザー発言より後に調査に使うツールの呼び出しがあり、最後の調査の結果が届いたあとに Codex の検証を完了していないとき、
+// 最後の検証で Codex がまだ指摘している（Claude と Codex の意見が一致していない）とき、
+// または送ろうとした返答が、最後の検証で依頼文に入れた返答と違うとき（検証のあとに足した文は検証されていないため）
+// 何も調べず検証もしていないときは、返答に SKIP_NOTE（未検証の印）があること
+// 例外：直前のユーザー発言（システムが差し込んだ部分を除く）に「検証不要」があるとき（ユーザーに知らせる）
+const fs = require('fs')
+const path = require('path')
+
+// 何も調べないツール。調べるツールは増えていき並べると漏れるので、これ以外は全部調査に数える
+// ファイルの編集も、変えた成果物を検証するため調査と同じに数える
+const NON_RESEARCH_TOOL = /^(TodoWrite|AskUserQuestion|EnterPlanMode|ScheduleWakeup|PushNotification|Cron(Create|Delete))$/
+
+// パスやブランチ名に使える文字。シェルの構文を入れられず、オプションと取り違えないよう - で始まらないものだけ
+const SAFE_PATH = '[\\w./][\\w./-]*'
+const SAFE_BRANCH = '[^\\s;&|\\x60$<>()\'"\\\\-][^\\s;&|\\x60$<>()\'"\\\\]*'
+
+// Codex を task で起動したコマンドか。いつもの呼び方（依頼文をヒアドキュメントで渡す）だけを、コマンド全体の形で認める
+// （どこかに codex-companion.mjs があるだけのコマンドや、後ろに別のコマンドをつないだものを、検証と取り違えないため）
+const CODEX_TASK_FIRST_LINE = new RegExp(`^(cd ${SAFE_PATH} && )?(timeout \\d+ )?node ${SAFE_PATH}/codex-companion\\.mjs task( --fresh)?( --model [\\w.-]+)?( --effort [\\w-]+)? "\\$\\(cat <<'(\\w+)'$`)
+const CODEX_TASK_LAST_LINE = /^\)" 2>&1$/
+// Codex のターンの終わりを companion が出力した行。結論はこの行より後の、最後の空でない行だけで判断する
+// （途中の出力や Codex が引用した文に結論の形の行があっても、取り違えないため）
+const CODEX_TURN_FINISHED_LINE = /^\[codex\] Turn complet/
+const CODEX_CONCLUSION = /^(?:指摘件数: ?(\d+)|指摘なし)\s*$/
+// 結果の末尾にハーネスが足す行（Codex の出力ではない）
+const HARNESS_TRAILER_LINE = /^Shell cwd was reset to /
+
+// 依頼文の中で、送る返答をそのまま入れる区間の印。検証のあとに返答を変えていないか比べるため
+const REPLY_START = '【返答ここから】'
+const REPLY_END = '【返答ここまで】'
+// 依頼文で、指摘を「要修正」と「提案」に分けさせ、件数を要修正だけにさせたか。言い回しの提案まで数えて検証が終わらなくなるのを防ぐため
+const MUST_FIX_RULE = '要修正'
+// 提案（言い回し・補足）を反映した程度の違いは、検証し直さずに認める。返答のうち検証した文にない文字（空白を除く）の上限
+const UNVERIFIED_CHARS_MIN = 30
+const UNVERIFIED_CHARS_RATIO = 0.1
+// 違いを数える計算の上限（空白を除いた2つの文の文字数の積）。超えたら、同じ行を出てきた回数ずつ除いた残りの行どうしで数える（それでも超えたら残りの行の文字をすべて数える）
+const DIFF_MAX_CELLS = 30_000_000
+
+// 何も調べず検証もしていない返答に入れる印。行の頭に置き、理由を続けたものだけを数える
+const SKIP_NOTE = 'Codex相互検証未実施'
+const SKIP_NOTE_LINE = new RegExp(`^${SKIP_NOTE}: ?\\S`, 'm')
+
+// 何も調べない git の操作（status・diff・log は変更状況を調べるので数える）。分からないものは調査に数えるため、許可する形を決め打ちで並べる
+// 別のコマンドや、ファイルを読む・外部コマンドを起動するオプションを入れられないようにする
+const GIT_PREFIX = `^git( -C ${SAFE_PATH})? `
+const GIT_OPERATION_ONE_LINE = new RegExp(`${GIT_PREFIX}(${[
+  `add( --)?( ${SAFE_PATH})+`,
+  `push( -u)? origin ${SAFE_BRANCH}`,
+  `branch -[dD]( ${SAFE_BRANCH})+`,
+  `branch -m ${SAFE_BRANCH}( ${SAFE_BRANCH})?`,
+  `(checkout|switch)( -q)? ${SAFE_BRANCH}`,
+  `(checkout -b|switch -c) ${SAFE_BRANCH}( ${SAFE_BRANCH})?`,
+  `fetch( -q)?( --prune)?( origin( ${SAFE_BRANCH})*)?`,
+  `pull( --ff-only)?( origin ${SAFE_BRANCH})?`,
+  `stash( push)?( -u)?( -m '[^'\\n]*')?( --( ${SAFE_PATH})+)?`,
+  'stash (pop|apply|drop)( stash@\\{\\d+\\})?',
+].join('|')})\\s*$`)
+// コミットメッセージは、ヒアドキュメントで標準入力から渡す形か、-m で引用符に入れて渡す形だけを認める
+// （二重引用符の中は、シェルが展開する $・`・\ と、引用を閉じる " がないものだけ）
+const GIT_COMMIT_FIRST_LINE = new RegExp(`${GIT_PREFIX}commit( -q)? -F - <<'(\\w+)'\\s*$`)
+const GIT_COMMIT_MESSAGE = new RegExp(`${GIT_PREFIX}commit( -q)?( -m ('[^']*'|"[^"$\\x60\\\\]*"))+\\s*$`)
+
+// transcript は非同期に書かれ、最新の記録がまだ無いことがあるので、送ろうとした返答が記録に現れるまで待つ
+// （返答が最後に書かれるので、現れていればそれより前の呼び出しと結果も書かれている）
+const TRANSCRIPT_POLL_MS = 250
+const TRANSCRIPT_WAIT_MAX_MS = 5000
+
+// transcript は長いセッションで Node の文字列の上限（約5.4億文字）を超え、全体を1つの文字列では読めなくなるので、末尾から区切って読む
+const TRANSCRIPT_CHUNK_BYTES = 8 * 1024 * 1024
+// 判定に使うのは最後の人の発言とそれより後だけなので、最後の発言まで読む
+const HUMAN_PROMPTS_TO_READ = 1
+// ここまで読んだら探すのをやめる（全部読むとメモリが足りず、何も出さずに落ちて黙って通るため）。
+// 最後の発言が見つからなければ判定できないので例外にし、呼び出しが見つからない結果は調査に数える
+const TRANSCRIPT_MAX_SCAN_BYTES = 256 * 1024 * 1024
+
+// 大きすぎて別のファイルに保存された結果。Codex の結論は出力の最後にあり、記録には先頭しか残らないので、保存先を読む
+const PERSISTED_OUTPUT = /^<persisted-output>\n[^\n]*Full output saved to: (\S+)/
+const PERSISTED_MAX_BYTES = 64 * 1024 * 1024
+
+// 人の発言のうち、システムや IDE が差し込んだ部分（開いているファイル・選択範囲・貼り付け・リマインダーなど）
+// ここに「検証不要」があっても、ユーザーが言ったことにはならない
+const INJECTED_BLOCK = /<(system-reminder|ide_selection|ide_opened_file|ide_diagnostics|browser_instruction|pasted_content)\b[^>]*>[\s\S]*?<\/\1>/g
+// 引用した「検証不要」（言葉としての言及）や、> で始まる引用の行も除く
+const QUOTED_SKIP_WORD = /[「『"“`']検証不要[」』"”`']/g
+const QUOTE_LINE = /^>.*$/gm
+
+// 読めない入力を {} にすると transcript_path がないまま黙って通るので、例外にして末尾の処理で止める
+function readStdin() {
+  const input = JSON.parse(fs.readFileSync(0, 'utf8'))
+  if (!input || typeof input !== 'object') throw new Error('Stop フックの入力がオブジェクトではありません')
+  return input
+}
+
+function sleep(ms) {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
+}
+
+// 末尾から行を読み、人の発言を HUMAN_PROMPTS_TO_READ 個読み、かつ最後の発言より後に届いた結果の呼び出しをすべて読んだところで止める。
+// 記録は古い順に並べ、呼び出しが見つからなかった結果の id と一緒に返す
+// （発言より前に呼んで後に結果が届いた呼び出しは、何ターン前でも調査に数えるため）
+// 多バイト文字を途中で切らないよう、改行のバイトで区切ってから行ごとに文字列にする
+function readTranscript(transcriptPath) {
+  const fd = fs.openSync(transcriptPath, 'r')
+  const entries = []
+  let prompts = 0
+  // 最後の発言より後に届いた結果のうち、呼び出しをまだ読んでいないもの
+  const pendingResultIds = new Set()
+  const done = () => prompts >= HUMAN_PROMPTS_TO_READ && pendingResultIds.size === 0
+  const addLine = line => {
+    if (line.length === 0) return
+    let entry
+    try { entry = JSON.parse(line.toString('utf8')) } catch { return }
+    if (!entry || entry.isSidechain) return
+    entries.push(entry)
+    const content = Array.isArray(entry.message?.content) ? entry.message.content : []
+    for (const item of content) {
+      if (item.type === 'tool_result' && prompts === 0) pendingResultIds.add(item.tool_use_id)
+      if (item.type === 'tool_use') pendingResultIds.delete(item.id)
+    }
+    if (isHumanPrompt(entry)) prompts++
+  }
+  try {
+    const size = fs.fstatSync(fd).size
+    let position = size
+    let carry = Buffer.alloc(0)
+    while (position > 0 && !done()) {
+      if (size - position >= TRANSCRIPT_MAX_SCAN_BYTES) {
+        if (prompts < HUMAN_PROMPTS_TO_READ) throw new Error('transcript の末尾から最後の発言を見つけられませんでした')
+        break
+      }
+      const length = Math.min(TRANSCRIPT_CHUNK_BYTES, position)
+      position -= length
+      const chunk = Buffer.alloc(length)
+      fs.readSync(fd, chunk, 0, length, position)
+      const data = Buffer.concat([chunk, carry])
+      let end = data.length
+      for (let i = data.length - 1; i >= 0 && !done(); i--) {
+        if (data[i] !== 0x0a) continue
+        addLine(data.subarray(i + 1, end))
+        end = i
+      }
+      carry = data.subarray(0, end)
+    }
+    // ファイルの先頭まで読んだときは、最初の行（前に改行がない）も入れる
+    if (position === 0 && !done()) addLine(carry)
+  } finally {
+    fs.closeSync(fd)
+  }
+  return { entries: entries.reverse(), orphanResultIds: pendingResultIds }
+}
+
+// 送ろうとした返答が記録に現れるまで読み直す。返答が分からなければ、ファイルの大きさが変わらなくなるまで待つ。
+// 待ちきれなくても判定はする（返答は入力の last_assistant_message で比べるので、足りないのは最後の返答の記録だけのことが多い）
+function readSettledTranscript(transcriptPath, expectedReply) {
+  const deadline = Date.now() + TRANSCRIPT_WAIT_MAX_MS
+  let previousSize = -1
+  for (;;) {
+    const size = fs.statSync(transcriptPath).size
+    const transcript = readTranscript(transcriptPath)
+    const settled = expectedReply
+      ? normalize(lastAssistantText(transcript.entries)) === normalize(expectedReply)
+      : size === previousSize
+    if (settled || Date.now() >= deadline) return transcript
+    previousSize = size
+    sleep(TRANSCRIPT_POLL_MS)
+  }
+}
+
+// 人が入力した発言か（ツール結果・システムが差し込んだメッセージ・コンパクションの要約・通知は除く）
+// origin がないのは古い版の記録
+function isHumanPrompt(entry) {
+  if (entry.type !== 'user' || entry.isMeta || entry.isCompactSummary) return false
+  if (entry.origin && entry.origin.kind !== 'human') return false
+  const content = entry.message?.content
+  if (typeof content === 'string') return true
+  return Array.isArray(content) && content.some(item => item.type === 'text') && !content.some(item => item.type === 'tool_result')
+}
+
+// バックグラウンドの作業の完了通知やサブエージェントの報告が届いた記録か。調査の結果として、届いた位置を数える
+function isNotification(entry) {
+  return entry.type === 'user' && Boolean(entry.origin) && entry.origin.kind !== 'human'
+}
+
+function promptText(entry) {
+  const content = entry?.message?.content
+  if (typeof content === 'string') return content
+  if (Array.isArray(content)) return content.filter(item => item.type === 'text').map(item => item.text || '').join('\n')
+  return ''
+}
+
+// ユーザーが自分で「検証不要」と言ったか
+function requestedSkip(userText) {
+  return userText.replace(INJECTED_BLOCK, '').replace(QUOTED_SKIP_WORD, '').replace(QUOTE_LINE, '').includes('検証不要')
+}
+
+// 最後の assistant の文（ツールの呼び出しを除く）
+function lastAssistantText(entries) {
+  for (let i = entries.length - 1; i >= 0; i--) {
+    const entry = entries[i]
+    if (isHumanPrompt(entry)) return ''
+    if (entry.type !== 'assistant' || !Array.isArray(entry.message?.content)) continue
+    const texts = entry.message.content.filter(item => item.type === 'text').map(item => item.text || '')
+    if (texts.length) return texts.join('\n')
+  }
+  return ''
+}
+
+let toolResultsDir = null
+
+function resultText(result) {
+  if (!result) return ''
+  let text = ''
+  if (typeof result.content === 'string') text = result.content
+  else if (Array.isArray(result.content)) text = result.content.map(part => part.text || '').join('\n')
+  const persisted = text.match(PERSISTED_OUTPUT)
+  if (!persisted || !toolResultsDir) return text
+  // このセッションの tool-results に保存されたものだけを読む（シンボリックリンクは参照先で比べる）
+  try {
+    const file = fs.realpathSync(persisted[1])
+    if (!file.startsWith(fs.realpathSync(toolResultsDir) + path.sep)) return text
+    if (fs.statSync(file).size > PERSISTED_MAX_BYTES) return text
+    return fs.readFileSync(file, 'utf8')
+  } catch {
+    return text
+  }
+}
+
+// Codex を task で起動した形のコマンドか（前景かどうかは問わない）。依頼文と一緒に返す
+function codexCommand(item) {
+  if (item.name !== 'Bash') return null
+  const command = (item.input?.command || '').trim()
+  const [first, ...rest] = command.split('\n')
+  const match = first.match(CODEX_TASK_FIRST_LINE)
+  if (!match) return null
+  // ヒアドキュメントの終わりの行の次が閉じかっこの行で、その後ろに別のコマンドがないこと
+  const end = rest.indexOf(match[match.length - 1])
+  if (end === -1 || end !== rest.length - 2 || !CODEX_TASK_LAST_LINE.test(rest[end + 1])) return null
+  return { prompt: rest.slice(0, end).join('\n') }
+}
+
+// Codex の結論。ターンの終わりの行より後の、最後の空でない行（ハーネスが足す行を除く）が結論の形のときだけ返す
+function codexConclusion(text) {
+  const lines = text.split('\n')
+  let finished = -1
+  lines.forEach((line, index) => { if (CODEX_TURN_FINISHED_LINE.test(line)) finished = index })
+  if (finished === -1) return null
+  const tail = lines.slice(finished + 1).filter(line => line.trim() !== '' && !HARNESS_TRAILER_LINE.test(line))
+  const match = tail.length ? tail[tail.length - 1].match(CODEX_CONCLUSION) : null
+  if (!match) return null
+  return { agreed: match[1] === undefined || Number(match[1]) === 0 }
+}
+
+// Codex の検証として成り立った呼び出しの結論。前景で呼び、エラーにならず、最後まで結果が返ってきたものだけ
+// サブエージェント経由の Codex は、起動しただけで結果を待たないことがあるので、検証として認めない（Bash で呼ぶ）
+function codexVerification(item, resultsById) {
+  if (item.input?.run_in_background) return null
+  const result = resultsById.get(item.id)
+  if (!result || result.is_error) return null
+  return codexConclusion(resultText(result))
+}
+
+// 依頼文に入れた返答（印だけの行のあいだ）。最初の開始の行から、最後の終わりの行まで
+// （印は行に単独で置いたものだけを数え、返答や依頼文の中で印に触れた文と取り違えないため）
+function verifiedReplyOf(prompt) {
+  const lines = prompt.split('\n')
+  const start = lines.findIndex(line => line.trim() === REPLY_START)
+  const end = lines.findLastIndex(line => line.trim() === REPLY_END)
+  if (start === -1 || end <= start) return null
+  return lines.slice(start + 1, end).join('\n')
+}
+
+// 依頼文のうち、印で挟んだ返答を除いた部分（検証の指示）。返答の中の語を指示と取り違えないため
+function instructionOf(prompt) {
+  const lines = prompt.split('\n')
+  const start = lines.findIndex(line => line.trim() === REPLY_START)
+  const end = lines.findLastIndex(line => line.trim() === REPLY_END)
+  if (start === -1 || end <= start) return prompt
+  return [...lines.slice(0, start), ...lines.slice(end + 1)].join('\n')
+}
+
+function normalize(text) {
+  return (text || '').replace(/\s+/g, '')
+}
+
+// 共通部分列の長さ。計算が重すぎるときは null
+function commonLength(a, b) {
+  if (a.length * b.length > DIFF_MAX_CELLS) return null
+  let previous = new Uint32Array(b.length + 1)
+  let current = new Uint32Array(b.length + 1)
+  for (let i = 1; i <= a.length; i++) {
+    for (let j = 1; j <= b.length; j++) {
+      current[j] = a[i - 1] === b[j - 1] ? previous[j - 1] + 1 : Math.max(previous[j], current[j - 1])
+    }
+    ;[previous, current] = [current, previous]
+  }
+  return previous[b.length]
+}
+
+// 返答にあって検証した文にない文字の数。長すぎて文字ごとに比べられないときは、同じ行を除き、残りの行どうしで比べる
+function countUnverified(verified, reply) {
+  const a = normalize(verified)
+  const b = normalize(reply)
+  const common = commonLength(a, b)
+  if (common !== null) return b.length - common
+  const verifiedLines = verified.split('\n').map(normalize).filter(Boolean)
+  const replyLines = reply.split('\n').map(normalize).filter(Boolean)
+  // 同じ行は出てきた回数ずつ対応づける（検証した行を何度も繰り返して足したものを、検証したとみなさないため）
+  const restOf = (lines, others) => {
+    const counts = new Map()
+    others.forEach(line => counts.set(line, (counts.get(line) ?? 0) + 1))
+    return lines.filter(line => {
+      const count = counts.get(line) ?? 0
+      if (count > 0) counts.set(line, count - 1)
+      return count === 0
+    }).join('')
+  }
+  const restA = restOf(verifiedLines, replyLines)
+  const restB = restOf(replyLines, verifiedLines)
+  return restB.length - (commonLength(restA, restB) ?? 0)
+}
+
+// 返答が検証した文から外れていないか。消した文は検証しなくてよいので、返答にあって検証した文にない文字だけを数える
+function compareReply(verified, reply) {
+  const a = normalize(verified)
+  const b = normalize(reply)
+  if (a.includes(b)) return { ok: true }
+  const unverified = countUnverified(verified, reply)
+  const allowed = Math.max(UNVERIFIED_CHARS_MIN, Math.floor(b.length * UNVERIFIED_CHARS_RATIO))
+  let prefix = 0
+  while (prefix < a.length && prefix < b.length && a[prefix] === b[prefix]) prefix++
+  return { ok: unverified <= allowed, unverified, allowed, firstDiff: b.slice(prefix, prefix + 40) }
+}
+
+function isGitOperation(item) {
+  if (item.name !== 'Bash') return false
+  const command = (item.input?.command || '').trim()
+  if (GIT_COMMIT_MESSAGE.test(command)) return true
+  const [first, ...rest] = command.split('\n')
+  if (GIT_OPERATION_ONE_LINE.test(first)) return rest.length === 0
+  const match = first.match(GIT_COMMIT_FIRST_LINE)
+  if (!match) return false
+  // ヒアドキュメントの終わりの行より後に、別のコマンドがないこと
+  const end = rest.indexOf(match[match.length - 1])
+  return end !== -1 && rest.slice(end + 1).every(line => line.trim() === '')
+}
+
+// Codex の呼び出しは、検証として成り立たなかったもの（エラー・タイムアウト・バックグラウンド・結論の行がない）も調査に数えない。
+// 成り立たなかったときは「検証していない」ではなく「最後まで返ってこなかった」と知らせるため。
+// そうした呼び出しの出力を返答に使っても、返答は検証した文と比べるので、検証されていない文は通らない
+function isResearch(item) {
+  return !(NON_RESEARCH_TOOL.test(item.name) || codexCommand(item) || isGitOperation(item))
+}
+
+function block(input, reason) {
+  process.stdout.write(JSON.stringify({
+    decision: 'block',
+    reason,
+    ...input.stop_hook_active && { systemMessage: 'Codex の検証の条件を満たさないまま、もう一度終えようとしました。' },
+  }))
+}
+
+const HOW_TO_CALL = `Codex（codex-companion.mjs task を Bash の前景で）の依頼文には、送る返答をそのまま「${REPLY_START}」と「${REPLY_END}」のあいだに入れ、指摘を「${MUST_FIX_RULE}」（事実の誤り・矛盾・危険・抜け）と「提案」（言い回し・補足）に分けさせ、結論は最後の行に「指摘なし」か「指摘件数: N」（${MUST_FIX_RULE}だけの件数）だけを書かせてください。2回目からは、前回の${MUST_FIX_RULE}の指摘・直し方（却下なら理由）・変えた箇所を渡し、「指摘が解消したか」と「変えた箇所に新しい誤りがないか」だけを見させてください。`
+
+function main(input) {
+  if (!input.transcript_path) throw new Error('Stop フックの入力に transcript_path がありません')
+  toolResultsDir = path.join(path.resolve(input.transcript_path).replace(/\.jsonl$/, ''), 'tool-results')
+
+  const { entries, orphanResultIds } = readSettledTranscript(input.transcript_path, input.last_assistant_message)
+  let start = -1
+  entries.forEach((entry, index) => { if (isHumanPrompt(entry)) start = index })
+  const userText = start === -1 ? '' : promptText(entries[start])
+  const reply = typeof input.last_assistant_message === 'string' ? input.last_assistant_message : lastAssistantText(entries)
+
+  if (requestedSkip(userText)) {
+    process.stdout.write(JSON.stringify({ systemMessage: 'Codex の検証を省きました（ユーザーの「検証不要」）。' }))
+    return
+  }
+
+  // 記録の中の位置を残して、呼び出しと結果を取り出す（調査の結果が届いたあとに検証を始めたかを比べるため）
+  // 発言の前に呼んで、発言のあとに結果が届くこともあるので、対応は記録全体から作る
+  const itemsOf = type => entries.flatMap((entry, position) => entry.type === type && Array.isArray(entry.message?.content)
+    ? entry.message.content.map(item => ({ item, position, messageId: entry.message.id }))
+    : [])
+  const results = itemsOf('user').filter(({ item }) => item.type === 'tool_result')
+  const resultsById = new Map(results.map(({ item }) => [item.tool_use_id, item]))
+  const resultPositionById = new Map(results.map(({ item, position }) => [item.tool_use_id, position]))
+  const toolUses = itemsOf('assistant').filter(({ item }) => item.type === 'tool_use')
+
+  // 調査は結果が届いた位置（届いていなければ呼び出した位置）、検証は始めた位置で比べ、どちらも直前の発言より後のものだけを数える
+  let lastResearch = -1
+  // 最後まで返ってこなかった Codex の呼び出しの位置
+  let lastIncompleteCodex = -1
+  // 1つのメッセージで並行に呼んだ検証は、別々の記録に分かれることがあるので message.id でまとめ、
+  // 最初に呼んだ位置で比べて、全部が検証として成り立ち指摘なしのときだけ一致とみなす
+  const verificationGroups = new Map()
+  toolUses.forEach(({ item, position, messageId }) => {
+    const arrived = resultPositionById.get(item.id) ?? position
+    if (arrived > start && isResearch(item)) lastResearch = Math.max(lastResearch, arrived)
+    const codex = position > start ? codexCommand(item) : null
+    if (!codex) return
+    const conclusion = codexVerification(item, resultsById)
+    if (!conclusion) {
+      lastIncompleteCodex = Math.max(lastIncompleteCodex, position)
+      return
+    }
+    const key = messageId ?? `position:${position}`
+    const group = verificationGroups.get(key) ?? { position, agreed: true, arrived: -1, verifiedReply: null, mustFixRule: true }
+    group.position = Math.min(group.position, position)
+    group.agreed = group.agreed && conclusion.agreed
+    group.arrived = Math.max(group.arrived, arrived)
+    group.verifiedReply = verifiedReplyOf(codex.prompt) ?? group.verifiedReply
+    group.mustFixRule = group.mustFixRule && instructionOf(codex.prompt).includes(MUST_FIX_RULE)
+    verificationGroups.set(key, group)
+  })
+  // 同じメッセージで並行に呼んで、最後まで返ってこなかったものがあれば、その回は一致とみなさない
+  toolUses.forEach(({ item, position, messageId }) => {
+    const group = verificationGroups.get(messageId ?? `position:${position}`)
+    if (group && position > start && codexCommand(item) && !codexVerification(item, resultsById)) group.agreed = false
+  })
+  // 検証の回数は、並行に呼んだものを1回とし、前の回の結果が届いたあとに始めたものだけを数える
+  // （結果を受けずに続けて呼んだものを、別の回に数えないため）
+  const groups = [...verificationGroups.values()].sort((a, b) => a.position - b.position)
+  let rounds = 0
+  let previousArrived = -1
+  groups.forEach(group => {
+    if (group.position <= previousArrived) return
+    rounds++
+    previousArrived = group.arrived
+  })
+  const lastGroup = groups[groups.length - 1] ?? null
+
+  entries.forEach((entry, position) => { if (position > start && isNotification(entry)) lastResearch = Math.max(lastResearch, position) })
+  // 呼び出しを読めなかった結果は、何を呼んだか分からないので調査として届いた位置に数える
+  results.forEach(({ item, position }) => { if (position > start && orphanResultIds.has(item.tool_use_id)) lastResearch = Math.max(lastResearch, position) })
+
+  const incompleteGuide = `最後の Codex の呼び出しが、検証として最後まで返ってきませんでした（エラー・タイムアウト・バックグラウンドで実行・結論の行がない、のどれか）。出力を見て原因を直し、もう一度呼んでください。${HOW_TO_CALL}`
+  // 回数の上限は設けない。要修正の指摘が残ったまま打ち切ると、検証していない判断が返答に残るため
+  const unresolvedGuide = 'Codex が「指摘なし」と言うまで繰り返してください（回数の上限はありません）。検証を省けるのは、ユーザーが「検証不要」と言ったときだけです。'
+
+  // 何も調べず、検証もしていない
+  if (lastResearch === -1 && !lastGroup) {
+    if (lastIncompleteCodex !== -1) return block(input, incompleteGuide)
+    if (SKIP_NOTE_LINE.test(reply)) return
+    return block(input, `このターンでは何も調べておらず、Codex の検証もしていません。前のターンまでに調べた事実や判断が返答に入っていれば Codex で検証してください（${HOW_TO_CALL}）。入っていなければ、返答の最後に「${SKIP_NOTE}: <理由>」を1行入れてください。`)
+  }
+
+  const verifiedAfterResearch = Boolean(lastGroup) && lastGroup.position > lastResearch
+  if (!verifiedAfterResearch) {
+    if (lastIncompleteCodex > lastResearch) return block(input, incompleteGuide)
+    return block(input, `このターンでコード・DB などを調べたり、ファイルを変えたりしたのに、そのあとで Codex の検証をしていません。返答に入れた事実や判断を Codex で検証し、指摘を自分で確認して反映してください。${HOW_TO_CALL}${unresolvedGuide}`)
+  }
+
+  if (!lastGroup.mustFixRule) {
+    return block(input, `最後の Codex の検証の依頼文に、指摘を「${MUST_FIX_RULE}」と「提案」に分けて${MUST_FIX_RULE}だけを数える指示がありません。言い回しの提案まで数えると検証が終わらなくなるため、指示を入れて検証し直してください。${HOW_TO_CALL}`)
+  }
+
+  if (lastGroup.verifiedReply === null) {
+    return block(input, `最後の Codex の検証の依頼文に、送る返答が入っていません。検証のあとに足した文が検証されないまま送られないよう、返答と比べています。${HOW_TO_CALL}`)
+  }
+
+  if (lastGroup.agreed) {
+    const check = compareReply(lastGroup.verifiedReply, reply)
+    if (check.ok) return
+    return block(input, `送ろうとした返答が、最後に Codex で検証した返答と違います（検証した文にない文字が ${check.unverified} 字、最初に違う箇所：「${check.firstDiff}」）。検証のあとに足した文は検証されていません。足した文も入れて検証し直すか、検証した文に戻してください。提案を反映した程度の違い（${check.allowed} 字まで）は認めます。${HOW_TO_CALL}`)
+  }
+
+  return block(input, `最後の Codex の検証にまだ指摘があります（このターンの検証は ${rounds} 回）。指摘を自分で確認し、妥当なものは反映し、却下するものは理由を添えて、もう一度 Codex で検証してください。${HOW_TO_CALL}${unresolvedGuide}`)
+}
+
+// 判定できなかったときに黙って通すと、検証の強制が気づかれないまま外れるので止める。
+// ただし続けて止めると、フック自体の不具合で返答を終えられなくなるので、2回目は知らせるだけにする
+let input = {}
+try {
+  input = readStdin()
+  main(input)
+} catch (error) {
+  const message = `Codex の検証のフックが判定できませんでした（${error.code || error.message}）。`
+  process.stdout.write(JSON.stringify(input.stop_hook_active
+    ? { systemMessage: `${message}検証の強制が働いていません。` }
+    : { decision: 'block', reason: `${message}返答に入れた事実や判断を Codex で検証してから終えてください。` }))
+}
