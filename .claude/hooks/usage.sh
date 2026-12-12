@@ -18,7 +18,7 @@ usage_json=$(mktemp)
 trap 'rm -f "$usage_json"' EXIT
 timeout -k 2 15 "$claude_bin" -p /usage --no-session-persistence --output-format json </dev/null >"$usage_json" 2>/dev/null
 claude=$(jq -r '.result // empty' "$usage_json" 2>/dev/null \
-  | sed -nE 's/^Current (.+): ([0-9]+)% used · resets (.+) \((.+)\)$/\1|\2|\3|\4/p' \
+  | sed -nE 's/^Current ([^:]+): ([0-9]+)% used( · [^·]+)* · resets (.+) \((.+)\)$/\1|\2|\4|\5/p' \
   | while IFS='|' read -r name pct reset tz; do
       # 「Sep 29, 1am」を date が読める「Sep 29 1:00 am」にし、表示されたタイムゾーンで解釈する
       reset=$(echo "$reset" | sed -E 's/,//; s/([0-9])(am|pm)$/\1 \2/; s/ ([0-9]+) (am|pm)$/ \1:00 \2/')
