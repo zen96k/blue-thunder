@@ -7,11 +7,23 @@
     "dev": "nuxt dev",
     "generate": "nuxt generate",
     "preview": "nuxt preview",
-    "postinstall": "nuxt prepare"
+    "postinstall": "nuxt prepare",
+    "lint": "eslint .",
+    "format": "prettier --write .",
+    "typecheck": "nuxt typecheck"
   },
   "dependencies": {
     "nuxt": "4.7.1",
     "vue": "3.5.47",
     "vue-router": "5.7.1"
+  },
+  "devDependencies": {
+    "@nuxt/eslint": "1.17.0",
+    "eslint": "10.17.0",
+    "eslint-config-prettier": "10.2.0",
+    "prettier": "3.10.2",
+    "prettier-plugin-organize-imports": "4.3.0",
+    "typescript": "6.0.3",
+    "vue-tsc": "3.4.1"
   }
 }
