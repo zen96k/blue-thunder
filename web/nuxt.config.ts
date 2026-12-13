@@ -10,10 +10,10 @@ export default defineNuxtConfig({
     databaseAuthToken: "",
   },
   typescript: {
-    // drizzle.config.ts と scripts/ は Nuxt の既定の型チェック対象に入らないため足す
-    // どちらも process を使うが、TypeScript 6 では Node.js の型が自動では読み込まれないため types に入れる
+    // drizzle.config.ts・scripts/・test/unit/ は Nuxt の既定の型チェック対象に入らないため足す
+    // drizzle.config.ts と scripts/ は process を、test/unit/ は node:path を使うが、TypeScript 6 では Node.js の型が自動では読み込まれないため types に入れる
     nodeTsConfig: {
-      include: ["../drizzle.config.ts", "../scripts/**/*"],
+      include: ["../drizzle.config.ts", "../scripts/**/*", "../test/unit/**/*"],
       compilerOptions: { types: ["node"] },
     },
   },

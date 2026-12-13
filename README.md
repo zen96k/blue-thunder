@@ -63,6 +63,7 @@ http://localhost:3000 で開けます。記事の表示はまだ作っていな�
 | `npm run lint`                                   | ESLint でチェックする                                                 |
 | `npm run format`                                 | Prettier で整形する                                                   |
 | `npm run typecheck`                              | 型チェックする                                                        |
+| `npm test`                                       | テストを実行する                                                      |
 | `npx drizzle-kit generate`                       | スキーマ（`server/database/schema/`）の変更からマイグレーションを作る |
 | `npx drizzle-kit migrate`                        | マイグレーションを DB に当てる                                        |
 | `node --env-file=.env scripts/fetch-articles.ts` | Qiita・Zenn のフィードから記事を取得して DB に保存する                |
