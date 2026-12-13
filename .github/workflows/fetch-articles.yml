@@ -7,9 +7,10 @@ on:
       timezone: Asia/Tokyo
   workflow_dispatch:
 
-# 手動実行と定期実行が重なっても、同じ取得を並べて走らせない
+# 記事の取得とマイグレーションは同じ本番の DB を触るため、同じグループにして同時に走らせない。
+# 走っているジョブのほかに待てるのは 1 つだけで、さらに来ると待っていた方は取り消される（取り消されたものは何も実行していない）
 concurrency:
-  group: fetch-articles
+  group: production-database
   cancel-in-progress: false
 
 permissions:
