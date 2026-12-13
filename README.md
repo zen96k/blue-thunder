@@ -51,20 +51,21 @@ npx drizzle-kit migrate
 npm run dev
 ```
 
-http://localhost:3000 で開けます。記事の取得と表示はまだ作っていないので、今は Nuxt の初期画面が出ます。
+http://localhost:3000 で開けます。記事の表示はまだ作っていないので、今は Nuxt の初期画面が出ます。
 
 ## よく使うコマンド
 
 `web/` で実行します。
 
-| コマンド                   | 内容                                                                  |
-| -------------------------- | --------------------------------------------------------------------- |
-| `npm run dev`              | 開発サーバーを起動する                                                |
-| `npm run lint`             | ESLint でチェックする                                                 |
-| `npm run format`           | Prettier で整形する                                                   |
-| `npm run typecheck`        | 型チェックする                                                        |
-| `npx drizzle-kit generate` | スキーマ（`server/database/schema/`）の変更からマイグレーションを作る |
-| `npx drizzle-kit migrate`  | マイグレーションを DB に当てる                                        |
+| コマンド                                         | 内容                                                                  |
+| ------------------------------------------------ | --------------------------------------------------------------------- |
+| `npm run dev`                                    | 開発サーバーを起動する                                                |
+| `npm run lint`                                   | ESLint でチェックする                                                 |
+| `npm run format`                                 | Prettier で整形する                                                   |
+| `npm run typecheck`                              | 型チェックする                                                        |
+| `npx drizzle-kit generate`                       | スキーマ（`server/database/schema/`）の変更からマイグレーションを作る |
+| `npx drizzle-kit migrate`                        | マイグレーションを DB に当てる                                        |
+| `node --env-file=.env scripts/fetch-articles.ts` | Qiita・Zenn のフィードから記事を取得して DB に保存する                |
 
 ## 本番環境
 
@@ -76,3 +77,10 @@ http://localhost:3000 で開けます。記事の取得と表示はまだ作っ�
 | `NUXT_DATABASE_AUTH_TOKEN` | Turso の認証トークン           |
 
 本番の DB にマイグレーションを当てるときも、この 2 つを設定してから `npx drizzle-kit migrate` を実行します。
+
+### 記事の定期取得
+
+GitHub Actions（`.github/workflows/fetch-articles.yml`）で、毎日 9:13 と 21:13（日本時間）に `scripts/fetch-articles.ts` を実行します。Actions の画面から手で実行することもできます。
+
+- リポジトリの Secrets に、上の 2 つの環境変数を登録してください。
+- 定期実行は、ワークフローがデフォルトブランチ（main）にあるときだけ動きます。

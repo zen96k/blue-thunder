@@ -1,5 +1,5 @@
 import { integer, sqliteTable, text } from "drizzle-orm/sqlite-core"
-import { sources } from "./sources"
+import { sources } from "./sources.ts"
 
 export const articles = sqliteTable("articles", {
   id: integer().primaryKey({ autoIncrement: true }),

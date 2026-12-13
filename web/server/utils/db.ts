@@ -1,22 +1,12 @@
-import { drizzle } from "drizzle-orm/libsql"
+import { createDb } from "../database/client.ts"
 
-let db: ReturnType<typeof drizzle> | undefined
+let db: ReturnType<typeof createDb> | undefined
 
 // 環境変数による runtimeConfig の上書きは実行時に読まれるため、読み込み時ではなく初回の呼び出しで接続を作る
-export function useDb() {
+export const useDb = () => {
   if (!db) {
     const { databaseUrl, databaseAuthToken } = useRuntimeConfig()
-    if (!databaseUrl) {
-      throw new Error("NUXT_DATABASE_URL が設定されていません")
-    }
-    db = drizzle({
-      // drizzle.config.ts と同じく、TypeScript の camelCase を DB の snake_case に対応させる
-      casing: "snake_case",
-      connection: {
-        url: databaseUrl,
-        authToken: databaseAuthToken || undefined,
-      },
-    })
+    db = createDb({ url: databaseUrl, authToken: databaseAuthToken })
   }
   return db
 }

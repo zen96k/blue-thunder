@@ -1,0 +1,40 @@
+name: fetch-articles
+
+on:
+  schedule:
+    # 毎時 0 分は GitHub Actions が混みやすく遅れやすいため、分をずらす
+    - cron: "13 9,21 * * *"
+      timezone: Asia/Tokyo
+  workflow_dispatch:
+
+# 手動実行と定期実行が重なっても、同じ取得を並べて走らせない
+concurrency:
+  group: fetch-articles
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v7
+
+      # 取得のスクリプトは TypeScript のまま Node で実行するため、型を取り除ける Node 26 を使う
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - run: npm ci
+
+      - run: node scripts/fetch-articles.ts
+        env:
+          NUXT_DATABASE_URL: ${{ secrets.NUXT_DATABASE_URL }}
+          NUXT_DATABASE_AUTH_TOKEN: ${{ secrets.NUXT_DATABASE_AUTH_TOKEN }}

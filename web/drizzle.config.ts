@@ -10,7 +10,7 @@ export default defineConfig({
   dialect: "turso",
   schema: "./server/database/schema",
   out: "./server/database/migrations",
-  // DB の列名は snake_case にする。server/utils/db.ts の drizzle() にも同じ指定が要る
+  // DB の列名は snake_case にする。server/database/client.ts の drizzle() にも同じ指定が要る
   casing: "snake_case",
   dbCredentials: {
     url: process.env.NUXT_DATABASE_URL,
