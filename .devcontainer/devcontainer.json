@@ -42,8 +42,17 @@
     "bash",
     "${localWorkspaceFolder}/.devcontainer/scripts/initialize_command.sh"
   ],
-  "onCreateCommand": "bash .devcontainer/scripts/on_create_command.sh",
-  "postStartCommand": "bash .devcontainer/scripts/post_start_command.sh",
-  "postAttachCommand": "bash .devcontainer/scripts/post_attach_command.sh",
+  "onCreateCommand": [
+    "bash",
+    "${containerWorkspaceFolder}/.devcontainer/scripts/on_create_command.sh"
+  ],
+  "postStartCommand": [
+    "bash",
+    "${containerWorkspaceFolder}/.devcontainer/scripts/post_start_command.sh"
+  ],
+  "postAttachCommand": [
+    "bash",
+    "${containerWorkspaceFolder}/.devcontainer/scripts/post_attach_command.sh"
+  ],
   "waitFor": "postStartCommand"
 }
