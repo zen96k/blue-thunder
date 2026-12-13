@@ -10,7 +10,8 @@
   "init": true,
   "forwardPorts": [3000],
   "mounts": [
-    "source=${localEnv:HOME}/.zsh_history,target=/home/vscode/.zsh_history,type=bind"
+    "source=${localEnv:HOME}/.zsh_history,target=/home/vscode/.zsh_history,type=bind",
+    "source=${localWorkspaceFolder}/.devcontainer/.vscode-server,target=/home/vscode/.vscode-server,type=bind"
   ],
   "containerEnv": {
     "CLAUDE_CONFIG_DIR": "${containerWorkspaceFolder}/.devcontainer/.claude",
@@ -37,6 +38,10 @@
       }
     }
   },
+  "initializeCommand": [
+    "bash",
+    "${localWorkspaceFolder}/.devcontainer/scripts/initialize_command.sh"
+  ],
   "onCreateCommand": "bash .devcontainer/scripts/on_create_command.sh",
   "postStartCommand": "bash .devcontainer/scripts/post_start_command.sh",
   "postAttachCommand": "bash .devcontainer/scripts/post_attach_command.sh",
