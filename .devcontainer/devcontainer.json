@@ -8,6 +8,7 @@
     "ghcr.io/devcontainers-extra/features/mise": {}
   },
   "init": true,
+  "runArgs": ["--env-file", "${localWorkspaceFolder}/.devcontainer/.env"],
   "forwardPorts": [3000],
   "mounts": [
     "source=${localEnv:HOME}/.zsh_history,target=/home/vscode/.zsh_history,type=bind",

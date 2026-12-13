@@ -23,25 +23,22 @@ Qiita と Zenn の人気記事を集めて表示する、自分用の Web アプ
 - Node.js（mise）と、Claude Code・Codex CLI のインストール
 - `web/` の依存パッケージのインストール（`npm ci`）
 - ローカルの DB を置く `web/.data` フォルダの作成
+- `.env` がなければ、サンプル（`.env.example`）からのコピー（`.devcontainer/.env` と `web/.env`。すでにあれば書き換えません）
 
-### 2. `.env` を作る
+### 2. `web/.env` を確認する
 
 ここからは、開発コンテナ内のターミナルで実行します。
 
-接続先の DB は環境変数で指定します。未設定のままだと、drizzle-kit がエラーで止まります。開発用のサンプルをコピーしてください。接続先はローカルの SQLite（`file:.data/db.sqlite`）になります。
+接続先の DB は `web/.env` の `NUXT_DATABASE_URL` で指定します。コンテナの起動時にコピーされたままなら、接続先はローカルの SQLite（`file:.data/db.sqlite`）です。`web/.env` が前からあった場合は書き換えられないので、`NUXT_DATABASE_URL` が開発用の DB を指しているか確認してから次へ進んでください。
 
 シェルにすでに `NUXT_DATABASE_URL` が設定されていると、`.env` よりそちらが優先されます。本番の値を設定したシェルでは、以降の手順を実行しないでください。
-
-```bash
-cd web
-cp .env.example .env
-```
 
 ### 3. DB にテーブルを作る
 
 マイグレーションを当てて、テーブルと初期データ（取得先の Qiita・Zenn）を作ります。drizzle-kit は `web/` で実行してください。
 
 ```bash
+cd web
 npx drizzle-kit migrate
 ```
 
@@ -52,6 +49,25 @@ npm run dev
 ```
 
 http://localhost:3000 で開けます。記事の表示はまだ作っていないので、今は Nuxt の初期画面が出ます。
+
+## Claude Code の MCP
+
+Claude Code から GitHub・Turso・Vercel を操作できるように、`.mcp.json` に MCP サーバーを登録しています。使うときは次の準備をします。
+
+### GitHub
+
+GitHub の PAT（Personal access token）を渡します。
+
+1. GitHub の Settings → Developer settings → Personal access tokens → Fine-grained tokens で、このリポジトリだけを対象に、使う分の権限で PAT を作ります。
+2. `.devcontainer/.env` に `GITHUB_PERSONAL_ACCESS_TOKEN=<PAT>` の行を書きます。サンプルからコピーされていれば、`GITHUB_PERSONAL_ACCESS_TOKEN=` のあとに PAT を書くだけです（このファイルは `.gitignore` の対象です。強制的に追加したりコミットしたりしないでください）。
+3. コンテナをリビルドします。`.devcontainer/.env` はコンテナを作るときに読まれるため、書き換えたらリビルドが要ります。
+
+### Turso・Vercel
+
+OAuth で認証します。開発コンテナ内で Claude Code を開き、`.mcp.json` のサーバーを使うか聞かれたら許可します。そのあと `/mcp` で turso と vercel をそれぞれ選んで認証します。
+
+- Turso は、承認画面でグループに絞って読み取り専用にするのがおすすめです（本番の DB を書き換えられるため）。
+- ブラウザがエラーで戻れなかったら、Claude Code に出る URL の入力欄に、ブラウザのアドレス欄の URL を全部貼ります。
 
 ## よく使うコマンド
 

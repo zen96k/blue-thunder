@@ -12,6 +12,10 @@ pids=()
 cd ${PROJECT_DIRNAME}/web
 # 開発用の SQLite（file:.data/db.sqlite）は、フォルダがないと開けないため先に作る
 mkdir -p .data
+# 接続先の DB の設定がないと drizzle-kit がエラーで止まるため、なければ開発用のサンプルをコピーする（あれば書き換えない）
+if [ ! -f .env ]; then
+  cp .env.example .env
+fi
 mise install
 bash ${SCRIPT_DIRNAME}/npm_ci_if_changed.sh &
 pids+=($!)
