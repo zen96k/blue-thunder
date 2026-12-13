@@ -6,6 +6,8 @@ import { sources } from "../database/schema/sources.ts"
 
 type Source = typeof sources.$inferSelect
 type ArticleInsert = typeof articles.$inferInsert
+// Feed 型はパッケージの入口から export されていないため、parseFeed の戻り値から取る
+type Feed = ReturnType<typeof parseFeed>
 
 // フィードが応答しないときに、GitHub Actions のジョブを止めたままにしないため
 const FETCH_TIMEOUT_MS = 30_000
@@ -34,23 +36,28 @@ const removeTrackingParams = ({ url }: { url: URL }) => {
   return url.toString()
 }
 
-const fetchSource = async ({
-  db,
-  source,
-  fetchedAt,
-}: {
-  db: LibSQLDatabase
-  source: Source
-  fetchedAt: Date
-}) => {
+const fetchFeed = async ({ source }: { source: Source }) => {
   const response = await fetch(source.feedUrl, {
     signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
   })
   if (!response.ok) {
     throw new Error(`HTTP ${response.status}`)
   }
-  const feed = parseFeed(await response.text())
+  // 項目の相対 URL はリダイレクト後の URL を基準に解決するため、パース結果と一緒に返す
+  return { feed: parseFeed(await response.text()), baseUrl: response.url }
+}
 
+const buildArticleRows = ({
+  source,
+  feed,
+  baseUrl,
+  fetchedAt,
+}: {
+  source: Source
+  feed: Feed
+  baseUrl: string
+  fetchedAt: Date
+}) => {
   // utm_* を外すと同じ URL になる項目があっても、1 回の INSERT で同じ行を 2 回更新しないよう URL で重複を除く
   const rows = new Map<string, ArticleInsert>()
   for (const item of feed.items) {
@@ -59,7 +66,7 @@ const fetchSource = async ({
       continue
     }
     // パーサーが相対 URL を返した場合は、レスポンスの URL を基準に解決する
-    const url = removeTrackingParams({ url: new URL(item.url, response.url) })
+    const url = removeTrackingParams({ url: new URL(item.url, baseUrl) })
     rows.set(url, {
       sourceId: source.id,
       url,
@@ -71,14 +78,25 @@ const fetchSource = async ({
       lastFetchedAt: fetchedAt,
     })
   }
-  if (rows.size === 0) {
+  return [...rows.values()]
+}
+
+const saveArticles = async ({
+  db,
+  rows,
+}: {
+  db: LibSQLDatabase
+  rows: ArticleInsert[]
+}) => {
+  // 空の配列では INSERT 文を作れないため、DB に触らずに終える
+  if (rows.length === 0) {
     return 0
   }
 
   // excluded.<列名> は SQL で直接書くため、DB 側の snake_case の列名を使う
   await db
     .insert(articles)
-    .values([...rows.values()])
+    .values(rows)
     .onConflictDoUpdate({
       target: articles.url,
       set: {
@@ -98,11 +116,11 @@ const fetchSource = async ({
       },
     })
 
-  return rows.size
+  return rows.length
 }
 
 // GitHub Actions からも実行するため、Nuxt の useDb() ではなく DB の接続を引数で受け取る
-export const fetchArticles = async ({ db }: { db: LibSQLDatabase }) => {
+export const importArticles = async ({ db }: { db: LibSQLDatabase }) => {
   // 今の人気記事は取得先ごとの最新の last_fetched_at で見分けるため、1 回の取得では全記事に同じ日時を入れる
   // 列は秒単位で保存されるので、比較がずれないよう先に秒に切り捨てる
   const fetchedAt = new Date(Math.floor(Date.now() / 1000) * 1000)
@@ -111,7 +129,9 @@ export const fetchArticles = async ({ db }: { db: LibSQLDatabase }) => {
   for (const source of await db.select().from(sources)) {
     // 1 つの取得先で失敗しても、ほかの取得先は続ける
     try {
-      const count = await fetchSource({ db, source, fetchedAt })
+      const { feed, baseUrl } = await fetchFeed({ source })
+      const rows = buildArticleRows({ source, feed, baseUrl, fetchedAt })
+      const count = await saveArticles({ db, rows })
       console.log(`${source.slug}: ${count} 件を保存しました`)
     } catch (error) {
       console.error(`${source.slug}: 取得に失敗しました`, error)
