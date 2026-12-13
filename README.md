@@ -73,16 +73,16 @@ OAuth で認証します。開発コンテナ内で Claude Code を開き、`.mc
 
 `web/` で実行します。
 
-| コマンド                                         | 内容                                                                  |
-| ------------------------------------------------ | --------------------------------------------------------------------- |
-| `npm run dev`                                    | 開発サーバーを起動する                                                |
-| `npm run lint`                                   | ESLint でチェックする                                                 |
-| `npm run format`                                 | Prettier で整形する                                                   |
-| `npm run typecheck`                              | 型チェックする                                                        |
-| `npm test`                                       | テストを実行する                                                      |
-| `npx drizzle-kit generate`                       | スキーマ（`server/database/schema/`）の変更からマイグレーションを作る |
-| `npx drizzle-kit migrate`                        | マイグレーションを DB に当てる                                        |
-| `node --env-file=.env scripts/fetch-articles.ts` | Qiita・Zenn のフィードから記事を取得して DB に保存する                |
+| コマンド                                          | 内容                                                                  |
+| ------------------------------------------------- | --------------------------------------------------------------------- |
+| `npm run dev`                                     | 開発サーバーを起動する                                                |
+| `npm run lint`                                    | ESLint でチェックする                                                 |
+| `npm run format`                                  | Prettier で整形する                                                   |
+| `npm run typecheck`                               | 型チェックする                                                        |
+| `npm test`                                        | テストを実行する                                                      |
+| `npx drizzle-kit generate`                        | スキーマ（`server/database/schema/`）の変更からマイグレーションを作る |
+| `npx drizzle-kit migrate`                         | マイグレーションを DB に当てる                                        |
+| `node --env-file=.env scripts/import-articles.ts` | Qiita・Zenn のフィードから記事を取得して DB に保存する                |
 
 ## 本番環境
 
@@ -104,7 +104,7 @@ OAuth で認証します。開発コンテナ内で Claude Code を開き、`.mc
 
 ### 記事の定期取得
 
-GitHub Actions（`.github/workflows/fetch-articles.yml`）で、毎日 9:13 と 21:13（日本時間）に `scripts/fetch-articles.ts` を実行します。Actions の画面から手で実行することもできます。
+GitHub Actions（`.github/workflows/import-articles.yml`）で、毎日 9:13 と 21:13（日本時間）に `scripts/import-articles.ts` を実行します。Actions の画面から手で実行することもできます。
 
 - リポジトリの Secrets に、上の 2 つの環境変数を登録してください。
 - 定期実行は、ワークフローがデフォルトブランチ（main）にあるときだけ動きます。

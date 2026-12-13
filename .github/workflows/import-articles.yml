@@ -1,4 +1,4 @@
-name: fetch-articles
+name: import-articles
 
 on:
   schedule:
@@ -35,7 +35,7 @@ jobs:
 
       - run: npm ci
 
-      - run: node scripts/fetch-articles.ts
+      - run: node scripts/import-articles.ts
         env:
           NUXT_DATABASE_URL: ${{ secrets.NUXT_DATABASE_URL }}
           NUXT_DATABASE_AUTH_TOKEN: ${{ secrets.NUXT_DATABASE_AUTH_TOKEN }}

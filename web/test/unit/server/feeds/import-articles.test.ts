@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { createDb } from "../../../../server/database/client.ts"
 import { articles } from "../../../../server/database/schema/articles.ts"
 import { sources } from "../../../../server/database/schema/sources.ts"
-import { fetchArticles } from "../../../../server/feeds/fetch-articles.ts"
+import { importArticles } from "../../../../server/feeds/import-articles.ts"
 
 // マイグレーション 0001_seed_sources.sql で入る取得先のフィード。取得処理が DB の取得先から URL を読むところまで通すため、取得先は DB に入れずマイグレーションのものを使う
 const QIITA_FEED_URL = "https://qiita.com/popular-items/feed.atom"
@@ -233,7 +233,7 @@ const slugOf = ({
 const failureMessage = ({ slugs }: { slugs: string[] }) =>
   `取得に失敗した取得先があります: ${slugs.join(", ")}`
 
-describe("fetchArticles", () => {
+describe("importArticles", () => {
   beforeEach(async () => {
     db = createDb({ url: ":memory:", authToken: undefined })
     await migrate(db, {
@@ -273,7 +273,7 @@ describe("fetchArticles", () => {
       })
 
       // Act
-      await fetchArticles({ db })
+      await importArticles({ db })
 
       // Assert
       const fetchedAt = new Date("2026-12-13T00:00:00.000Z")
@@ -312,7 +312,7 @@ describe("fetchArticles", () => {
       })
 
       // Act
-      await fetchArticles({ db })
+      await importArticles({ db })
 
       // Assert
       const [article] = await selectArticles({ db })
@@ -328,7 +328,7 @@ describe("fetchArticles", () => {
       })
 
       // Act
-      await fetchArticles({ db })
+      await importArticles({ db })
 
       // Assert
       const [article] = await selectArticles({ db })
@@ -343,7 +343,7 @@ describe("fetchArticles", () => {
       })
 
       // Act
-      await fetchArticles({ db })
+      await importArticles({ db })
 
       // Assert
       const [article] = await selectArticles({ db })
@@ -360,7 +360,7 @@ describe("fetchArticles", () => {
       })
 
       // Act
-      await fetchArticles({ db })
+      await importArticles({ db })
 
       // Assert
       expect(await selectUrls({ db })).toEqual([ARTICLE.url])
@@ -374,7 +374,7 @@ describe("fetchArticles", () => {
       })
 
       // Act
-      await fetchArticles({ db })
+      await importArticles({ db })
 
       // Assert
       expect(await selectUrls({ db })).toEqual([ARTICLE.url])
@@ -391,7 +391,7 @@ describe("fetchArticles", () => {
       })
 
       // Act
-      await fetchArticles({ db })
+      await importArticles({ db })
 
       // Assert
       expect(await selectUrls({ db })).toEqual([ARTICLE.url])
@@ -416,7 +416,7 @@ describe("fetchArticles", () => {
       })
 
       // Act
-      await fetchArticles({ db })
+      await importArticles({ db })
 
       // Assert
       expect(await selectUrls({ db })).toEqual([
@@ -439,7 +439,7 @@ describe("fetchArticles", () => {
       })
 
       // Act
-      await fetchArticles({ db })
+      await importArticles({ db })
 
       // Assert
       expect(await selectUrls({ db })).toEqual([
@@ -460,7 +460,7 @@ describe("fetchArticles", () => {
       })
 
       // Act
-      await fetchArticles({ db })
+      await importArticles({ db })
 
       // Assert
       expect(await selectUrls({ db })).toEqual([
@@ -481,7 +481,7 @@ describe("fetchArticles", () => {
       })
 
       // Act
-      await fetchArticles({ db })
+      await importArticles({ db })
 
       // Assert
       expect(await selectUrls({ db })).toEqual([
@@ -504,7 +504,7 @@ describe("fetchArticles", () => {
       })
 
       // Act
-      await fetchArticles({ db })
+      await importArticles({ db })
 
       // Assert
       expect(await selectUrls({ db })).toEqual([
@@ -520,7 +520,7 @@ describe("fetchArticles", () => {
     it("内容が変わらなければ、last_fetched_at だけを進める", async () => {
       // Arrange
       prepareFetch({ time: FIRST_FETCH, qiita: [ARTICLE] })
-      await fetchArticles({ db })
+      await importArticles({ db })
       prepareFetch({ time: SECOND_FETCH, qiita: [ARTICLE] })
       const [first] = await selectArticles({ db })
       expect(first).toMatchObject({
@@ -529,7 +529,7 @@ describe("fetchArticles", () => {
       })
 
       // Act
-      await fetchArticles({ db })
+      await importArticles({ db })
 
       // Assert
       expect(await selectArticles({ db })).toEqual([
@@ -540,7 +540,7 @@ describe("fetchArticles", () => {
     it("タイトルが変わったら、タイトルと updated_at を更新する", async () => {
       // Arrange
       prepareFetch({ time: FIRST_FETCH, qiita: [ARTICLE] })
-      await fetchArticles({ db })
+      await importArticles({ db })
       prepareFetch({
         time: SECOND_FETCH,
         qiita: [{ ...ARTICLE, title: "記事 1（改訂）" }],
@@ -552,7 +552,7 @@ describe("fetchArticles", () => {
       })
 
       // Act
-      await fetchArticles({ db })
+      await importArticles({ db })
 
       // Assert
       expect(await selectArticles({ db })).toEqual([
@@ -568,7 +568,7 @@ describe("fetchArticles", () => {
     it("著者が変わったら、著者と updated_at を更新する", async () => {
       // Arrange
       prepareFetch({ time: FIRST_FETCH, qiita: [ARTICLE] })
-      await fetchArticles({ db })
+      await importArticles({ db })
       prepareFetch({
         time: SECOND_FETCH,
         qiita: [{ ...ARTICLE, authors: ["alice2"] }],
@@ -580,7 +580,7 @@ describe("fetchArticles", () => {
       })
 
       // Act
-      await fetchArticles({ db })
+      await importArticles({ db })
 
       // Assert
       expect(await selectArticles({ db })).toEqual([
@@ -596,7 +596,7 @@ describe("fetchArticles", () => {
     it("投稿日時が変わったら、投稿日時と updated_at を更新する", async () => {
       // Arrange
       prepareFetch({ time: FIRST_FETCH, qiita: [ARTICLE] })
-      await fetchArticles({ db })
+      await importArticles({ db })
       prepareFetch({
         time: SECOND_FETCH,
         qiita: [{ ...ARTICLE, published: "2026-12-03T00:00:00.000Z" }],
@@ -608,7 +608,7 @@ describe("fetchArticles", () => {
       })
 
       // Act
-      await fetchArticles({ db })
+      await importArticles({ db })
 
       // Assert
       expect(await selectArticles({ db })).toEqual([
@@ -624,7 +624,7 @@ describe("fetchArticles", () => {
     it("フィードから著者が消えても、前に保存した著者を残し、updated_at も変えない", async () => {
       // Arrange
       prepareFetch({ time: FIRST_FETCH, qiita: [ARTICLE] })
-      await fetchArticles({ db })
+      await importArticles({ db })
       prepareFetch({
         time: SECOND_FETCH,
         qiita: [{ ...ARTICLE, authors: undefined }],
@@ -636,7 +636,7 @@ describe("fetchArticles", () => {
       })
 
       // Act
-      await fetchArticles({ db })
+      await importArticles({ db })
 
       // Assert
       // 著者のない記事を読み飛ばしただけでは last_fetched_at が進まないため、行全体の比較で 2 回目の取得が反映されたことも見る
@@ -648,7 +648,7 @@ describe("fetchArticles", () => {
     it("フィードから投稿日時が消えても、前に保存した投稿日時を残し、updated_at も変えない", async () => {
       // Arrange
       prepareFetch({ time: FIRST_FETCH, qiita: [ARTICLE] })
-      await fetchArticles({ db })
+      await importArticles({ db })
       prepareFetch({
         time: SECOND_FETCH,
         qiita: [{ ...ARTICLE, published: undefined }],
@@ -660,7 +660,7 @@ describe("fetchArticles", () => {
       })
 
       // Act
-      await fetchArticles({ db })
+      await importArticles({ db })
 
       // Assert
       // 投稿日時のない記事を読み飛ばしただけでは last_fetched_at が進まないため、行全体の比較で 2 回目の取得が反映されたことも見る
@@ -676,7 +676,7 @@ describe("fetchArticles", () => {
         time: FIRST_FETCH,
         qiita: [{ ...ARTICLE, authors: undefined }],
       })
-      await fetchArticles({ db })
+      await importArticles({ db })
       prepareFetch({ time: SECOND_FETCH, qiita: [ARTICLE] })
       const [first] = await selectArticles({ db })
       expect(first).toMatchObject({
@@ -685,7 +685,7 @@ describe("fetchArticles", () => {
       })
 
       // Act
-      await fetchArticles({ db })
+      await importArticles({ db })
 
       // Assert
       expect(await selectArticles({ db })).toEqual([
@@ -704,7 +704,7 @@ describe("fetchArticles", () => {
         time: FIRST_FETCH,
         qiita: [{ ...ARTICLE, published: undefined }],
       })
-      await fetchArticles({ db })
+      await importArticles({ db })
       prepareFetch({ time: SECOND_FETCH, qiita: [ARTICLE] })
       const [first] = await selectArticles({ db })
       expect(first).toMatchObject({
@@ -713,7 +713,7 @@ describe("fetchArticles", () => {
       })
 
       // Act
-      await fetchArticles({ db })
+      await importArticles({ db })
 
       // Assert
       expect(await selectArticles({ db })).toEqual([
@@ -739,7 +739,7 @@ describe("fetchArticles", () => {
       })
 
       // Act
-      await fetchArticles({ db })
+      await importArticles({ db })
 
       // Assert
       const saved = await selectArticles({ db })
@@ -755,14 +755,14 @@ describe("fetchArticles", () => {
         time: "2026-12-13T00:00:00.000Z",
         qiita: [{ url: ARTICLE.url, title: "Qiita のタイトル" }],
       })
-      await fetchArticles({ db })
+      await importArticles({ db })
       prepareFetch({
         time: "2026-12-13T12:00:00.000Z",
         zenn: [{ url: ARTICLE.url, title: "Zenn のタイトル" }],
       })
 
       // Act
-      await fetchArticles({ db })
+      await importArticles({ db })
 
       // Assert
       const sourceIds = await selectSourceIds({ db })
@@ -786,7 +786,7 @@ describe("fetchArticles", () => {
 
       // Act & Assert
       // 実行を Act に分けると、そこで await せずに Promise を持っておくことになり、await を省略しない決まりから外れるため、ここだけ 1 文にまとめる
-      await expect(fetchArticles({ db })).rejects.toThrow(
+      await expect(importArticles({ db })).rejects.toThrow(
         failureMessage({ slugs: ["qiita"] }),
       )
 
@@ -808,7 +808,7 @@ describe("fetchArticles", () => {
       })
 
       // Act & Assert
-      await expect(fetchArticles({ db })).rejects.toThrow(
+      await expect(importArticles({ db })).rejects.toThrow(
         failureMessage({ slugs: ["zenn"] }),
       )
 
@@ -831,7 +831,7 @@ describe("fetchArticles", () => {
 
       // Act & Assert
       // どちらが最初に呼ばれるかは実行するまで分からないため、期待するメッセージは失敗したあとに呼ばれた順から組み立てる
-      await expect(fetchArticles({ db })).rejects.toSatisfy(
+      await expect(importArticles({ db })).rejects.toSatisfy(
         (error: unknown) =>
           error instanceof Error &&
           error.message ===
@@ -855,7 +855,7 @@ describe("fetchArticles", () => {
       })
 
       // Act & Assert
-      await expect(fetchArticles({ db })).rejects.toSatisfy(
+      await expect(importArticles({ db })).rejects.toSatisfy(
         (error: unknown) =>
           error instanceof Error &&
           error.message ===
@@ -886,7 +886,7 @@ describe("fetchArticles", () => {
       })
 
       // Act & Assert
-      await expect(fetchArticles({ db })).rejects.toSatisfy(
+      await expect(importArticles({ db })).rejects.toSatisfy(
         (error: unknown) =>
           error instanceof Error &&
           error.message ===
@@ -924,7 +924,7 @@ describe("fetchArticles", () => {
       const requests = stubFeeds({ qiita: [ARTICLE], zenn: [ZENN_ARTICLE] })
 
       // Act & Assert
-      await expect(fetchArticles({ db })).rejects.toSatisfy(
+      await expect(importArticles({ db })).rejects.toSatisfy(
         (error: unknown) =>
           error instanceof Error &&
           error.message ===
@@ -969,7 +969,7 @@ describe("fetchArticles", () => {
       })
 
       // Act & Assert
-      await expect(fetchArticles({ db })).rejects.toSatisfy(
+      await expect(importArticles({ db })).rejects.toSatisfy(
         (error: unknown) =>
           error instanceof Error &&
           error.message ===
