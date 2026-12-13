@@ -7,33 +7,19 @@ export DEBIAN_FRONTEND=noninteractive
 SCRIPT_DIRNAME=$(cd $(dirname ${0}) && pwd)
 PROJECT_DIRNAME=$(cd ${SCRIPT_DIRNAME}/../.. && pwd)
 
-# pids=()
+pids=()
 
-# cd ${PROJECT_DIRNAME}/admin
-# mise install
-# bash ${SCRIPT_DIRNAME}/npm_ci_if_changed.sh &
-# pids+=($!)
+cd ${PROJECT_DIRNAME}/web
+# 開発用の SQLite（file:.data/db.sqlite）は、フォルダがないと開けないため先に作る
+mkdir -p .data
+# 接続先の DB の設定がないと drizzle-kit がエラーで止まるため、なければ開発用のサンプルをコピーする（あれば書き換えない）
+if [ ! -f .env ]; then
+  cp .env.example .env
+fi
+mise install
+bash ${SCRIPT_DIRNAME}/npm_ci_if_changed.sh &
+pids+=($!)
 
-# cd ${PROJECT_DIRNAME}/agent
-# mise install
-# bash ${SCRIPT_DIRNAME}/npm_ci_if_changed.sh &
-# pids+=($!)
-
-# cd ${PROJECT_DIRNAME}/web
-# mise install
-# bash ${SCRIPT_DIRNAME}/npm_ci_if_changed.sh &
-# pids+=($!)
-
-# cd ${PROJECT_DIRNAME}/queue
-# mise install
-# bash ${SCRIPT_DIRNAME}/npm_ci_if_changed.sh &
-# pids+=($!)
-
-# cd ${PROJECT_DIRNAME}/sync
-# mise install
-# bash ${SCRIPT_DIRNAME}/npm_ci_if_changed.sh &
-# pids+=($!)
-
-# for pid in "${pids[@]}"; do
-#   wait "${pid}"
-# done
+for pid in "${pids[@]}"; do
+  wait "${pid}"
+done

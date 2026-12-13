@@ -29,6 +29,9 @@ const HARNESS_TRAILER_LINE = /^Shell cwd was reset to /
 // 依頼文の中で、送る返答をそのまま入れる区間の印。検証のあとに返答を変えていないか比べるため
 const REPLY_START = '【返答ここから】'
 const REPLY_END = '【返答ここまで】'
+// 止めるときに検証した文を添える区間の外枠の印。上の印と同じにすると、このメッセージを依頼文に貼ったときに外枠を返答の区間と取り違えるため、別の語にする
+const VERIFIED_REPLY_START = '〔検証した返答ここから〕'
+const VERIFIED_REPLY_END = '〔検証した返答ここまで〕'
 // 依頼文で、指摘を「要修正」と「提案」に分けさせ、件数を要修正だけにさせたか。言い回しの提案まで数えて検証が終わらなくなるのを防ぐため
 const MUST_FIX_RULE = '要修正'
 // 提案（言い回し・補足）を反映した程度の違いは、検証し直さずに認める。返答のうち検証した文にない文字（空白を除く）の上限
@@ -462,7 +465,8 @@ function main(input) {
   if (lastGroup.agreed) {
     const check = compareReply(lastGroup.verifiedReply, reply)
     if (check.ok) return
-    return block(input, `送ろうとした返答が、最後に Codex で検証した返答と違います（検証した文にない文字が ${check.unverified} 字、最初に違う箇所：「${check.firstDiff}」）。検証のあとに足した文は検証されていません。足した文も入れて検証し直すか、検証した文に戻してください。提案を反映した程度の違い（${check.allowed} 字まで）は認めます。${HOW_TO_CALL}`)
+    // 検証した文の全文を添える。添えないと、会話の要約のあとなどに検証した文を取り出すため記録を読み直すことになり、その読み取りが調査に数えられて検証し直しになるため
+    return block(input, `送ろうとした返答が、最後に Codex で検証した返答と違います（検証した文にない文字が ${check.unverified} 字、最初に違う箇所：「${check.firstDiff}」）。検証のあとに足した文は検証されていません。足した文も入れて検証し直すか、検証した文に戻してください。提案を反映した程度の違い（${check.allowed} 字まで）は認めます。${HOW_TO_CALL}\n\n検証した文に戻すときは、次の「${VERIFIED_REPLY_START}」と「${VERIFIED_REPLY_END}」のあいだを、言い回しや箇条書きを変えずにそのまま送ってください（記録を読み直す必要はありません）。\n${VERIFIED_REPLY_START}\n${lastGroup.verifiedReply}\n${VERIFIED_REPLY_END}`)
   }
 
   return block(input, `最後の Codex の検証にまだ指摘があります（このターンの検証は ${rounds} 回）。指摘を自分で確認し、妥当なものは反映し、却下するものは理由を添えて、もう一度 Codex で検証してください。${HOW_TO_CALL}${unresolvedGuide}`)

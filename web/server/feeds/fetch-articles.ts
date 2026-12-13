@@ -1,0 +1,127 @@
+import { parseFeed } from "@rowanmanning/feed-parser"
+import { sql } from "drizzle-orm"
+import type { LibSQLDatabase } from "drizzle-orm/libsql"
+import { articles } from "../database/schema/articles.ts"
+import { sources } from "../database/schema/sources.ts"
+
+type Source = typeof sources.$inferSelect
+type ArticleInsert = typeof articles.$inferInsert
+
+// フィードが応答しないときに、GitHub Actions のジョブを止めたままにしないため
+const FETCH_TIMEOUT_MS = 30_000
+
+const isTrackingParam = ({ param }: { param: string }) => {
+  // %75tm_source のようにエンコードされたキーも見落とさないよう、デコードしてから判定する
+  const key = (param.split("=")[0] ?? "").replaceAll("+", " ")
+  try {
+    return decodeURIComponent(key).startsWith("utm_")
+  } catch {
+    // 不正な % を含むキーはデコードできないので、そのままの文字列で判定する
+    return key.startsWith("utm_")
+  }
+}
+
+const removeTrackingParams = ({ url }: { url: URL }) => {
+  if (url.search === "") {
+    return url.toString()
+  }
+  // URLSearchParams で消すと残りのクエリの表記も書き直され、utm_* の有無で同じ記事が別の URL になるため、文字列のまま除く
+  const params = url.search
+    .slice(1)
+    .split("&")
+    .filter((param) => !isTrackingParam({ param }))
+  url.search = params.length > 0 ? `?${params.join("&")}` : ""
+  return url.toString()
+}
+
+const fetchSource = async ({
+  db,
+  source,
+  fetchedAt,
+}: {
+  db: LibSQLDatabase
+  source: Source
+  fetchedAt: Date
+}) => {
+  const response = await fetch(source.feedUrl, {
+    signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+  })
+  if (!response.ok) {
+    throw new Error(`HTTP ${response.status}`)
+  }
+  const feed = parseFeed(await response.text())
+
+  // utm_* を外すと同じ URL になる項目があっても、1 回の INSERT で同じ行を 2 回更新しないよう URL で重複を除く
+  const rows = new Map<string, ArticleInsert>()
+  for (const item of feed.items) {
+    const title = item.title?.trim()
+    if (!item.url || !title) {
+      continue
+    }
+    // パーサーが相対 URL を返した場合は、レスポンスの URL を基準に解決する
+    const url = removeTrackingParams({ url: new URL(item.url, response.url) })
+    rows.set(url, {
+      sourceId: source.id,
+      url,
+      title,
+      author: item.authors[0]?.name ?? null,
+      publishedAt: item.published,
+      createdAt: fetchedAt,
+      updatedAt: fetchedAt,
+      lastFetchedAt: fetchedAt,
+    })
+  }
+  if (rows.size === 0) {
+    return 0
+  }
+
+  // excluded.<列名> は SQL で直接書くため、DB 側の snake_case の列名を使う
+  await db
+    .insert(articles)
+    .values([...rows.values()])
+    .onConflictDoUpdate({
+      target: articles.url,
+      set: {
+        title: sql`excluded.title`,
+        // フィードで著者や投稿日時が消えても、前に取れた値を残す
+        author: sql`coalesce(excluded.author, ${articles.author})`,
+        publishedAt: sql`coalesce(excluded.published_at, ${articles.publishedAt})`,
+        lastFetchedAt: sql`excluded.last_fetched_at`,
+        // last_fetched_at は毎回進めたいので、setWhere で更新ごと止めずに updated_at だけを条件で切り替える
+        updatedAt: sql`case
+          when excluded.title is not ${articles.title}
+            or (excluded.author is not null and excluded.author is not ${articles.author})
+            or (excluded.published_at is not null and excluded.published_at is not ${articles.publishedAt})
+          then excluded.last_fetched_at
+          else ${articles.updatedAt}
+        end`,
+      },
+    })
+
+  return rows.size
+}
+
+// GitHub Actions からも実行するため、Nuxt の useDb() ではなく DB の接続を引数で受け取る
+export const fetchArticles = async ({ db }: { db: LibSQLDatabase }) => {
+  // 今の人気記事は取得先ごとの最新の last_fetched_at で見分けるため、1 回の取得では全記事に同じ日時を入れる
+  // 列は秒単位で保存されるので、比較がずれないよう先に秒に切り捨てる
+  const fetchedAt = new Date(Math.floor(Date.now() / 1000) * 1000)
+  const failedSources: string[] = []
+
+  for (const source of await db.select().from(sources)) {
+    // 1 つの取得先で失敗しても、ほかの取得先は続ける
+    try {
+      const count = await fetchSource({ db, source, fetchedAt })
+      console.log(`${source.slug}: ${count} 件を保存しました`)
+    } catch (error) {
+      console.error(`${source.slug}: 取得に失敗しました`, error)
+      failedSources.push(source.slug)
+    }
+  }
+
+  if (failedSources.length > 0) {
+    throw new Error(
+      `取得に失敗した取得先があります: ${failedSources.join(", ")}`,
+    )
+  }
+}

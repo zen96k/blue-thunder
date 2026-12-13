@@ -15,7 +15,8 @@ cd ${PROJECT_DIRNAME}
 
 cp -rfv .devcontainer/.zshrc ${HOME}/.zshrc
 
-sudo apt update
+sudo -E apt update
+sudo -E apt full-upgrade -y
 
 mise use -g node
 npm install -g --allow-scripts=@anthropic-ai/claude-code @anthropic-ai/claude-code
