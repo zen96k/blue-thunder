@@ -8,11 +8,16 @@
     "ghcr.io/devcontainers-extra/features/mise": {}
   },
   "init": true,
-  "runArgs": ["--env-file", "${localWorkspaceFolder}/.devcontainer/.env"],
+  "runArgs": [
+    "--env-file",
+    "${localWorkspaceFolder}/.devcontainer/.env",
+    "--tmpfs",
+    "/home/vscode/.vscode-server:exec,uid=1000,gid=1000"
+  ],
   "forwardPorts": [3000],
   "mounts": [
     "source=${localEnv:HOME}/.zsh_history,target=/home/vscode/.zsh_history,type=bind",
-    "source=${localWorkspaceFolder}/.devcontainer/.vscode-server,target=/home/vscode/.vscode-server,type=bind"
+    "source=${localWorkspaceFolder}/.devcontainer/.vscode-server/extensions,target=/home/vscode/.vscode-server/extensions,type=bind"
   ],
   "containerEnv": {
     "CLAUDE_CONFIG_DIR": "${containerWorkspaceFolder}/.devcontainer/.claude",
