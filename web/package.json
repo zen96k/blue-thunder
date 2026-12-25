@@ -15,9 +15,11 @@
   },
   "dependencies": {
     "@libsql/client": "0.18.0",
+    "@nuxt/ui": "4.13.3",
     "@rowanmanning/feed-parser": "2.1.5",
     "drizzle-orm": "0.45.4",
     "nuxt": "4.7.1",
+    "tailwindcss": "4.3.5",
     "vue": "3.5.47",
     "vue-router": "5.7.1"
   },
