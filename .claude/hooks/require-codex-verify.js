@@ -63,6 +63,8 @@ const GIT_OPERATION_ONE_LINE = new RegExp(`${GIT_PREFIX}(${[
 // （二重引用符の中は、シェルが展開する $・`・\ と、引用を閉じる " がないものだけ）
 const GIT_COMMIT_FIRST_LINE = new RegExp(`${GIT_PREFIX}commit( -q)? -F - <<'(\\w+)'\\s*$`)
 const GIT_COMMIT_MESSAGE = new RegExp(`${GIT_PREFIX}commit( -q)?( -m ('[^']*'|"[^"$\\x60\\\\]*"))+\\s*$`)
+// 返答の下書きの文体の事前検査（check-reply-style.js）。ヒアドキュメントで単独で実行する形だけを許す
+const STYLE_CHECK_FIRST_LINE = new RegExp(`^(?:cd ${SAFE_PATH} && )?node (?:${SAFE_PATH}/)?\\.claude/hooks/check-reply-style\\.js <<'(\\w+)'\\s*$`)
 
 // transcript は非同期に書かれ、最新の記録がまだ無いことがあるので、送ろうとした返答が記録に現れるまで待つ
 // （返答が最後に書かれるので、現れていればそれより前の呼び出しと結果も書かれている）
@@ -348,11 +350,22 @@ function isGitOperation(item) {
   return end !== -1 && rest.slice(end + 1).every(line => line.trim() === '')
 }
 
+// 返答の下書きの文体の事前検査（check-reply-style.js をヒアドキュメントで単独で実行する形だけ）。
+// 調査に数えると、Codex に提出しない返答でも事前検査のあとに Codex の検証が必要になるため
+function isStyleCheck(item) {
+  if (item.name !== 'Bash') return false
+  const [first, ...rest] = (item.input?.command || '').trim().split('\n')
+  const match = first.match(STYLE_CHECK_FIRST_LINE)
+  if (!match) return false
+  const end = rest.indexOf(match[1])
+  return end !== -1 && rest.slice(end + 1).every(line => line.trim() === '')
+}
+
 // Codex の呼び出しは、検証として成り立たなかったもの（エラー・タイムアウト・バックグラウンド・結論の行がない）も調査に数えない。
 // 成り立たなかったときは「検証していない」ではなく「最後まで返ってこなかった」と知らせるため。
 // そうした呼び出しの出力を返答に使っても、返答は検証した文と比べるので、検証されていない文は通らない
 function isResearch(item) {
-  return !(NON_RESEARCH_TOOL.test(item.name) || codexCommand(item) || isGitOperation(item))
+  return !(NON_RESEARCH_TOOL.test(item.name) || codexCommand(item) || isGitOperation(item) || isStyleCheck(item))
 }
 
 function block(input, reason) {
