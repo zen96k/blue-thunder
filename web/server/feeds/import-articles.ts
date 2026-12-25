@@ -12,6 +12,7 @@ type Feed = ReturnType<typeof parseFeed>
 // フィードが応答しないときに、GitHub Actions のジョブを止めたままにしないため
 const FETCH_TIMEOUT_MS = 30_000
 
+/** クエリの1項目（`key=value`）のキーをデコードし、utm_ で始まる計測用のパラメーターかを判定する。 */
 const isTrackingParam = ({ param }: { param: string }) => {
   // %75tm_source のようにエンコードされたキーも見落とさないよう、デコードしてから判定する
   const key = (param.split("=")[0] ?? "").replaceAll("+", " ")
@@ -23,6 +24,7 @@ const isTrackingParam = ({ param }: { param: string }) => {
   }
 }
 
+/** URL のクエリから utm_* のパラメーターを除いた文字列を返す。クエリがある場合は、引数の URL オブジェクトの search に除去後の値を代入する。 */
 const removeTrackingParams = ({ url }: { url: URL }) => {
   if (url.search === "") {
     return url.toString()
@@ -36,6 +38,7 @@ const removeTrackingParams = ({ url }: { url: URL }) => {
   return url.toString()
 }
 
+/** フィードを取得し、パース結果とリダイレクト後の URL を返す。HTTP のエラーとタイムアウトでは例外を投げる。 */
 const fetchFeed = async ({ source }: { source: Source }) => {
   const response = await fetch(source.feedUrl, {
     signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
@@ -47,6 +50,7 @@ const fetchFeed = async ({ source }: { source: Source }) => {
   return { feed: parseFeed(await response.text()), baseUrl: response.url }
 }
 
+/** フィードの項目を articles の行に変換する。URL かタイトルのない項目は除き、utm_* を除いた URL が同じ項目は1行にまとめる。 */
 const buildArticleRows = ({
   source,
   feed,
@@ -81,6 +85,7 @@ const buildArticleRows = ({
   return [...rows.values()]
 }
 
+/** 記事の行を URL をキーに追加または更新し、受け取った行数を返す。 */
 const saveArticles = async ({
   db,
   rows,
@@ -119,7 +124,11 @@ const saveArticles = async ({
   return rows.length
 }
 
-// GitHub Actions からも実行するため、Nuxt の useDb() ではなく DB の接続を引数で受け取る
+/**
+ * すべての取得先のフィードを取得し、記事を DB に保存する。失敗した取得先があっても残りを続け、最後に例外を投げる。
+ *
+ * GitHub Actions からも実行するため、Nuxt の useDb() ではなく DB の接続を引数で受け取る。
+ */
 export const importArticles = async ({ db }: { db: LibSQLDatabase }) => {
   // 今の人気記事は取得先ごとの最新の last_fetched_at で見分けるため、1 回の取得では全記事に同じ日時を入れる
   // 列は秒単位で保存されるので、比較がずれないよう先に秒に切り捨てる
