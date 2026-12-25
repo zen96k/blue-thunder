@@ -1,0 +1,344 @@
+import { migrate } from "drizzle-orm/libsql/migrator"
+import { join } from "node:path"
+import { afterEach, beforeEach, describe, expect, it } from "vitest"
+import { listArticles } from "../../../../server/articles/list-articles.ts"
+import { createDb } from "../../../../server/database/client.ts"
+import { articles } from "../../../../server/database/schema/articles.ts"
+import { sources } from "../../../../server/database/schema/sources.ts"
+
+let db: ReturnType<typeof createDb>
+
+type ArticleSeed = {
+  slug?: string
+  title?: string
+  author?: string | null
+  publishedAt?: string | null
+}
+
+const FETCHED_AT = new Date("2026-12-20T00:00:00.000Z")
+
+// 取得先はマイグレーション 0001_seed_sources.sql で入るものを使い、slug から id を引く
+const insertArticles = async ({ seeds }: { seeds: ArticleSeed[] }) => {
+  const sourceIds = Object.fromEntries(
+    (await db.select().from(sources)).map((source) => [source.slug, source.id]),
+  )
+  const rows = seeds.map((seed, index) => ({
+    sourceId: sourceIds[seed.slug ?? "qiita"]!,
+    url: `https://example.com/articles/${index + 1}`,
+    title: seed.title ?? `記事 ${index + 1}`,
+    author: seed.author === undefined ? "alice" : seed.author,
+    publishedAt:
+      seed.publishedAt === undefined
+        ? new Date("2026-12-01T00:00:00.000Z")
+        : seed.publishedAt === null
+          ? null
+          : new Date(seed.publishedAt),
+    createdAt: FETCHED_AT,
+    updatedAt: FETCHED_AT,
+    lastFetchedAt: FETCHED_AT,
+  }))
+  if (rows.length > 0) {
+    await db.insert(articles).values(rows)
+  }
+}
+
+// 投稿日時が 1 日ずつ古くなる記事を count 件作成する。タイトルの番号が新しい順の位置と一致する
+const buildDatedSeeds = ({ count }: { count: number }) =>
+  Array.from({ length: count }, (_, index) => ({
+    title: `記事 ${index + 1}`,
+    publishedAt: new Date(
+      Date.UTC(2026, 11, 20) - index * 24 * 60 * 60 * 1000,
+    ).toISOString(),
+  }))
+
+const listTitles = async ({ page }: { page: unknown }) =>
+  (await listArticles({ db, page })).articles.map((article) => article.title)
+
+describe("listArticles", () => {
+  beforeEach(async () => {
+    db = createDb({ url: ":memory:", authToken: undefined })
+    await migrate(db, {
+      migrationsFolder: join(
+        import.meta.dirname,
+        "../../../../server/database/migrations",
+      ),
+    })
+  })
+
+  afterEach(() => {
+    db.$client.close()
+  })
+
+  describe("ページ分け", () => {
+    it("1 ページ目に新しい順で 20 件を返す", async () => {
+      // Arrange
+      await insertArticles({ seeds: buildDatedSeeds({ count: 21 }) })
+
+      // Act
+      const result = await listArticles({ db, page: "1" })
+
+      // Assert
+      expect(result.page).toBe(1)
+      expect(result.pageSize).toBe(20)
+      expect(result.articles.map((article) => article.title)).toEqual(
+        Array.from({ length: 20 }, (_, index) => `記事 ${index + 1}`),
+      )
+    })
+
+    it("21 件目は 2 ページ目に返す", async () => {
+      // Arrange
+      await insertArticles({ seeds: buildDatedSeeds({ count: 21 }) })
+
+      // Act
+      const result = await listArticles({ db, page: "2" })
+
+      // Assert
+      expect(result.page).toBe(2)
+      expect(result.articles.map((article) => article.title)).toEqual([
+        "記事 21",
+      ])
+    })
+
+    it("どのページでも、全記事の件数を返す", async () => {
+      // Arrange
+      await insertArticles({ seeds: buildDatedSeeds({ count: 21 }) })
+
+      // Act
+      const result = await listArticles({ db, page: "2" })
+
+      // Assert
+      expect(result.total).toBe(21)
+    })
+
+    it("全ページを通すと、各記事をちょうど 1 回ずつ返す", async () => {
+      // Arrange: 投稿日時が同じ記事と投稿日時がない記事をページの境目にまたがるように入れる
+      await insertArticles({
+        seeds: [
+          ...Array.from({ length: 25 }, () => ({
+            publishedAt: "2026-12-01T00:00:00.000Z",
+          })),
+          ...Array.from({ length: 20 }, () => ({ publishedAt: null })),
+        ],
+      })
+
+      // Act
+      const ids = [
+        ...(await listArticles({ db, page: "1" })).articles,
+        ...(await listArticles({ db, page: "2" })).articles,
+        ...(await listArticles({ db, page: "3" })).articles,
+      ].map((article) => article.id)
+
+      // Assert
+      expect(ids).toHaveLength(45)
+      expect(new Set(ids).size).toBe(45)
+    })
+  })
+
+  describe("並び順", () => {
+    it("投稿日時が新しい順に返す", async () => {
+      // Arrange
+      await insertArticles({
+        seeds: [
+          { title: "古い", publishedAt: "2026-12-01T00:00:00.000Z" },
+          { title: "新しい", publishedAt: "2026-12-03T00:00:00.000Z" },
+          { title: "中間", publishedAt: "2026-12-02T00:00:00.000Z" },
+        ],
+      })
+
+      // Act
+      const titles = await listTitles({ page: "1" })
+
+      // Assert
+      expect(titles).toEqual(["新しい", "中間", "古い"])
+    })
+
+    it("投稿日時がない記事は、投稿日時がある記事の後に返す", async () => {
+      // Arrange
+      await insertArticles({
+        seeds: [
+          { title: "日時なし", publishedAt: null },
+          { title: "古い", publishedAt: "2020-01-01T00:00:00.000Z" },
+        ],
+      })
+
+      // Act
+      const titles = await listTitles({ page: "1" })
+
+      // Assert
+      expect(titles).toEqual(["古い", "日時なし"])
+    })
+
+    it("投稿日時が同じ記事は、後から保存した記事を先に返す", async () => {
+      // Arrange
+      await insertArticles({
+        seeds: [
+          { title: "先に保存", publishedAt: "2026-12-01T00:00:00.000Z" },
+          { title: "後に保存", publishedAt: "2026-12-01T00:00:00.000Z" },
+        ],
+      })
+
+      // Act
+      const titles = await listTitles({ page: "1" })
+
+      // Assert
+      expect(titles).toEqual(["後に保存", "先に保存"])
+    })
+
+    it("投稿日時がない記事同士は、後から保存した記事を先に返す", async () => {
+      // Arrange
+      await insertArticles({
+        seeds: [
+          { title: "先に保存", publishedAt: null },
+          { title: "後に保存", publishedAt: null },
+        ],
+      })
+
+      // Act
+      const titles = await listTitles({ page: "1" })
+
+      // Assert
+      expect(titles).toEqual(["後に保存", "先に保存"])
+    })
+  })
+
+  describe("ページ番号の扱い", () => {
+    beforeEach(async () => {
+      await insertArticles({ seeds: buildDatedSeeds({ count: 21 }) })
+    })
+
+    it("ページ番号がなければ、1 ページ目を返す", async () => {
+      // Act
+      const result = await listArticles({ db, page: undefined })
+
+      // Assert
+      expect(result.page).toBe(1)
+      expect(result.articles[0]?.title).toBe("記事 1")
+    })
+
+    it("数字でないページ番号は、1 ページ目として扱う", async () => {
+      // Act
+      const result = await listArticles({ db, page: "abc" })
+
+      // Assert
+      expect(result.page).toBe(1)
+    })
+
+    it("空文字のページ番号は、1 ページ目として扱う", async () => {
+      // Act
+      const result = await listArticles({ db, page: "" })
+
+      // Assert
+      expect(result.page).toBe(1)
+    })
+
+    it("0 ページは、1 ページ目として扱う", async () => {
+      // Act
+      const result = await listArticles({ db, page: "0" })
+
+      // Assert
+      expect(result.page).toBe(1)
+    })
+
+    it("負のページ番号は、1 ページ目として扱う", async () => {
+      // Act
+      const result = await listArticles({ db, page: "-1" })
+
+      // Assert
+      expect(result.page).toBe(1)
+    })
+
+    it("小数のページ番号は、1 ページ目として扱う", async () => {
+      // Act
+      const result = await listArticles({ db, page: "1.5" })
+
+      // Assert
+      expect(result.page).toBe(1)
+    })
+
+    it("指数表記のページ番号は、数値に変換できても 1 ページ目として扱う", async () => {
+      // Act: Number("2e0") は 2 になる
+      const result = await listArticles({ db, page: "2e0" })
+
+      // Assert
+      expect(result.page).toBe(1)
+    })
+
+    it("ページ番号が複数指定されたら、1 ページ目として扱う", async () => {
+      // Act: ?page=2&page=2 のクエリは配列になる
+      const result = await listArticles({ db, page: ["2", "2"] })
+
+      // Assert
+      expect(result.page).toBe(1)
+    })
+
+    it("最後のページを超えるページ番号は、1 ページ目として扱う", async () => {
+      // Act
+      const result = await listArticles({ db, page: "3" })
+
+      // Assert
+      expect(result.page).toBe(1)
+      expect(result.articles[0]?.title).toBe("記事 1")
+    })
+
+    it("安全に扱える整数を超えるページ番号は、1 ページ目として扱う", async () => {
+      // Act
+      const result = await listArticles({ db, page: "99999999999999999999" })
+
+      // Assert
+      expect(result.page).toBe(1)
+    })
+  })
+
+  describe("返す項目", () => {
+    it("記事の id・URL・タイトル・著者・投稿日時・取得先の名前を返す", async () => {
+      // Arrange
+      await insertArticles({
+        seeds: [
+          {
+            slug: "zenn",
+            title: "Zenn の記事",
+            author: "bob",
+            publishedAt: "2026-12-05T03:04:05.000Z",
+          },
+        ],
+      })
+
+      // Act
+      const result = await listArticles({ db, page: "1" })
+
+      // Assert
+      expect(result.articles).toEqual([
+        {
+          id: expect.any(Number),
+          url: "https://example.com/articles/1",
+          title: "Zenn の記事",
+          author: "bob",
+          publishedAt: "2026-12-05T03:04:05.000Z",
+          sourceName: "Zenn",
+        },
+      ])
+    })
+
+    it("著者・投稿日時がない記事は、null で返す", async () => {
+      // Arrange
+      await insertArticles({ seeds: [{ author: null, publishedAt: null }] })
+
+      // Act
+      const [article] = (await listArticles({ db, page: "1" })).articles
+
+      // Assert
+      expect(article?.author).toBeNull()
+      expect(article?.publishedAt).toBeNull()
+    })
+  })
+
+  describe("記事がないとき", () => {
+    it("件数 0・1 ページ目・空の一覧を返す", async () => {
+      // Act
+      const result = await listArticles({ db, page: "2" })
+
+      // Assert
+      expect(result).toEqual({ page: 1, pageSize: 20, total: 0, articles: [] })
+    })
+  })
+})
