@@ -88,10 +88,18 @@ OAuth で認証します。開発コンテナ内で Claude Code を開き、`.mc
 | `npm run lint`                                    | ESLint で検査する                                                         |
 | `npm run format`                                  | Prettier で整形する                                                       |
 | `npm run typecheck`                               | 型を検査する                                                              |
-| `npm test`                                        | テストを実行する                                                          |
+| `npm test`                                        | 全てのテスト（単体テスト・e2e テスト）を実行する                          |
+| `npx vitest run --project unit`                   | 単体テストのみを実行する                                                  |
+| `npx vitest run --project e2e`                    | e2e テストのみを実行する                                                  |
 | `npx drizzle-kit generate`                        | スキーマ（`server/database/schema/`）の変更からマイグレーションを作成する |
 | `npx drizzle-kit migrate`                         | マイグレーションを DB に適用する                                          |
 | `node --env-file=.env scripts/import-articles.ts` | Qiita・Zenn のフィードから記事を取得して DB に保存する                    |
+
+### テスト
+
+- 単体テスト（`test/unit/`）は、サーバー側の処理を個別に確認します。
+- e2e テスト（`test/e2e/`）は、アプリをビルドして起動し、トップ画面をブラウザ（Chromium）で、記事の API を HTTP のリクエストで確認します。DB にはテスト専用の一時的な SQLite を使用し、`web/.env` や環境変数で指定した DB には接続しません。
+- Chromium が存在せず e2e テストが失敗する場合は、`npx playwright-core install --with-deps chromium` を実行してください。
 
 ## 本番環境
 
@@ -106,7 +114,7 @@ OAuth で認証します。開発コンテナ内で Claude Code を開き、`.mc
 
 main への push で、GitHub Actions（`.github/workflows/deploy-production.yml`）が次の処理を順に実行します。前の処理が失敗した場合、以降の処理は実行されません。
 
-1. 検査（テスト・ESLint・型チェック）
+1. 検査（単体テスト・e2e テスト・ESLint・型チェック）
 2. 本番の DB へのマイグレーション（下記のワークフローを呼び出す）
 3. Vercel の本番環境へのデプロイ（Vercel CLI）
 
