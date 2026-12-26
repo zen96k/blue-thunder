@@ -44,7 +44,7 @@ npx drizzle-kit migrate
 
 ### 4. 記事を取得する
 
-Qiita・Zenn のフィードから記事を取得して、DB に保存します。DB に記事がない場合、画面には「記事はまだありません」と表示されます。
+Qiita・Zenn のフィードから記事を取得して、DB に保存します。DB に記事がない場合、画面には「記事がありません」と表示されます。
 
 ```bash
 node --env-file=.env scripts/import-articles.ts
