@@ -1,6 +1,5 @@
 // https://nuxt.com/docs/api/configuration/nuxt-config
 export default defineNuxtConfig({
-  modules: ["@nuxt/eslint"],
   compatibilityDate: "2025-07-15",
   devtools: { enabled: true },
   runtimeConfig: {
@@ -9,6 +8,8 @@ export default defineNuxtConfig({
     databaseUrl: "",
     databaseAuthToken: "",
   },
+  modules: ["@nuxt/eslint", "@nuxt/ui"],
+  css: ["~/assets/css/main.css"],
   typescript: {
     // drizzle.config.ts・scripts/・test/unit/ は Nuxt の既定の型チェック対象に入らないため足す
     // drizzle.config.ts と scripts/ は process を、test/unit/ は node:path を使うが、TypeScript 6 では Node.js の型が自動では読み込まれないため types に入れる

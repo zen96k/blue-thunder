@@ -31,6 +31,7 @@
     "vscode": {
       "extensions": [
         "anthropic.claude-code",
+        "bradlc.vscode-tailwindcss",
         "dbaeumer.vscode-eslint",
         "eamodio.gitlens",
         "esbenp.prettier-vscode",
