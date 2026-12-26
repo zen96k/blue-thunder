@@ -6,9 +6,9 @@ import { sources } from "../database/schema/sources.ts"
 const PAGE_SIZE = 20
 
 /**
- * クエリの page をページ番号に変換する。数字だけの文字列で 1 以上の安全な整数でなければ 1 を返す。
+ * クエリの page をページ番号に変換する。数字のみの文字列かつ 1 以上の安全な整数でなければ 1 を返す。
  *
- * Number() は 1e1 や前後に空白を含む値も数値に変換するが、URL の表記から想定しにくいページを表示しないよう、数字だけの値に限る。?page=1&page=2 のように配列で届く値も、どれを採るかを決めず 1 ページ目として扱う。
+ * Number() は 1e1 や前後に空白を含む値も数値に変換するが、URL の表記から想定しにくいページを表示しないよう、数字のみの値に限定する。?page=1&page=2 のように配列で届く値も、いずれを採用するかを決定せず 1 ページ目として扱う。
  */
 const parsePage = ({ page }: { page: unknown }) => {
   if (typeof page !== "string" || !/^\d+$/.test(page)) {
@@ -20,7 +20,7 @@ const parsePage = ({ page }: { page: unknown }) => {
 
 /**
  * 記事を公開日時の新しい順（公開日時のない記事は末尾）に 1 ページ分返す。
- * ページ番号が不正か範囲外のときは 1 ページ目を返し、応答の page には実際に返したページ番号を入れる。
+ * ページ番号が不正または範囲外の場合は 1 ページ目を返し、応答の page には実際に返したページ番号を格納する。
  */
 export const listArticles = async ({
   db,
@@ -46,7 +46,7 @@ export const listArticles = async ({
     })
     .from(articles)
     .innerJoin(sources, eq(articles.sourceId, sources.id))
-    // SQLite の降順では NULL が末尾に来るが、DB による違いに頼らないよう明示する。投稿日時が同じ記事の順番がページをまたいで入れ替わらないよう、最後に id で順番を固定する
+    // SQLite の降順では NULL が末尾に配置されるが、DB による差異に依存しないよう明示する。投稿日時が同一の記事の順序がページをまたいで入れ替わらないよう、最後に id で順序を固定する
     .orderBy(
       sql`${articles.publishedAt} is null`,
       desc(articles.publishedAt),

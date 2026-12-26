@@ -17,7 +17,7 @@ type ArticleSeed = {
 
 const FETCHED_AT = new Date("2026-12-20T00:00:00.000Z")
 
-// 取得先はマイグレーション 0001_seed_sources.sql で入るものを使い、slug から id を引く
+// 取得先はマイグレーション 0001_seed_sources.sql で登録されるものを使用し、slug から id を取得する
 const insertArticles = async ({ seeds }: { seeds: ArticleSeed[] }) => {
   const sourceIds = Object.fromEntries(
     (await db.select().from(sources)).map((source) => [source.slug, source.id]),
@@ -69,7 +69,7 @@ describe("listArticles", () => {
     db.$client.close()
   })
 
-  describe("ページ分け", () => {
+  describe("ページ分割", () => {
     it("1 ページ目に新しい順で 20 件を返す", async () => {
       // Arrange
       await insertArticles({ seeds: buildDatedSeeds({ count: 21 }) })
@@ -110,8 +110,8 @@ describe("listArticles", () => {
       expect(result.total).toBe(21)
     })
 
-    it("全ページを通すと、各記事をちょうど 1 回ずつ返す", async () => {
-      // Arrange: 投稿日時が同じ記事と投稿日時がない記事をページの境目にまたがるように入れる
+    it("全ページを通じて、各記事を正確に 1 回ずつ返す", async () => {
+      // Arrange: 投稿日時が同じ記事と投稿日時がない記事をページの境界にまたがるように追加する
       await insertArticles({
         seeds: [
           ...Array.from({ length: 25 }, () => ({

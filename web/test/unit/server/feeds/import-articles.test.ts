@@ -7,7 +7,7 @@ import { articles } from "../../../../server/database/schema/articles.ts"
 import { sources } from "../../../../server/database/schema/sources.ts"
 import { importArticles } from "../../../../server/feeds/import-articles.ts"
 
-// マイグレーション 0001_seed_sources.sql で入る取得先のフィード。取得処理が DB の取得先から URL を読むところまで通すため、取得先は DB に入れずマイグレーションのものを使う
+// マイグレーション 0001_seed_sources.sql で登録される取得先のフィード。取得処理が DB の取得先から URL を読み込む処理まで通すため、取得先は DB に追加せずマイグレーションのものを使用する
 const QIITA_FEED_URL = "https://qiita.com/popular-items/feed.atom"
 const ZENN_FEED_URL = "https://zenn.dev/feed"
 const SLUGS: Record<string, string> = {
@@ -18,7 +18,7 @@ const SLUGS: Record<string, string> = {
 type Entry = {
   url?: string
   title?: string
-  // パーサーは普通の空白をタイトルから落とすため、&#32; のような文字参照をエスケープせずに書きたいときに使う
+  // パーサーは通常の空白をタイトルから除去するため、&#32; のような文字参照をエスケープせずに記述したい場合に使用する
   rawTitle?: string
   authors?: string[]
   published?: string
@@ -40,7 +40,7 @@ const titleXml = ({ entry }: { entry: Entry }) => {
     : `<title>${escapeXml({ text: entry.title })}</title>`
 }
 
-// 著者を省いた記事でフィード全体の著者が使われないよう、フィードには著者を入れない
+// 著者を省略した記事でフィード全体の著者が使用されないよう、フィードには著者を記載しない
 const atomFeed = ({
   entries,
 }: {
@@ -91,7 +91,7 @@ const feedResponse = ({
   status?: number
 }) => {
   const response = new Response(body, { status })
-  // 取得処理は記事の URL を response.url を基準に解決する。new Response() では空文字になるため、取得先の URL を入れる
+  // 取得処理は記事の URL を response.url を基準に解決する。new Response() では空文字になるため、取得先の URL を設定する
   Object.defineProperty(response, "url", { value: url })
   return response
 }
@@ -99,17 +99,17 @@ const feedResponse = ({
 type FeedStub = {
   body: string
   status?: number
-  // リダイレクトされたときのように、取得先と違う URL を応答の URL にしたいときに使う
+  // リダイレクトされた場合のように、取得先と異なる URL を応答の URL に設定したい場合に使用する
   responseUrl?: string
 }
 
-// 最初に呼ばれた取得先だけに返す失敗。取得先の順番は決まっていないため、失敗させる取得先を固定すると、失敗のあとに続けるかを確かめられないことがある
+// 最初に呼び出された取得先だけに返す失敗。取得先の順番は確定していないため、失敗させる取得先を固定すると、失敗の後に処理を継続するかを確認できない場合がある
 type FirstFailure = "network-error" | { status?: number; body?: string }
 
 type Request = { url: string; signal: AbortSignal | null | undefined }
 
-// 取得先の順番は決まっていないため、呼ばれた順ではなく URL で応答を振り分ける
-// 取得処理は 1 つの取得先の失敗を捕まえて続けるため、想定外の URL の例外だけでは気づけないことがある。呼ばれた URL と信号を返してテストで確認する
+// 取得先の順番は確定していないため、呼び出された順ではなく URL で応答を振り分ける
+// 取得処理は 1 つの取得先の失敗を捕捉して処理を継続するため、想定外の URL の例外だけでは検知できない場合がある。呼び出された URL と信号を返却してテストで確認する
 const stubFetch = ({
   feeds,
   firstFailure,
@@ -140,7 +140,7 @@ const stubFetch = ({
   return requests
 }
 
-// failing に指定した取得先は、記事の入ったフィードを返しつつ HTTP 500 にする。本文が空だとパーサーも失敗し、ステータスの判定を外しても気づけないため
+// failing に指定した取得先は、記事を含むフィードを返却しつつ HTTP 500 とする。本文が空の場合はパーサーも失敗し、ステータスの判定を除外しても検知できないため
 const stubFeeds = ({
   qiita = [],
   zenn = [],
@@ -168,7 +168,7 @@ const stubFeeds = ({
 
 let db: ReturnType<typeof createDb>
 
-// 取得日時は Date.now() から決まり秒単位で保存されるため、取得ごとに 1 秒以上ずらした時刻にする
+// 取得日時は Date.now() から決定され秒単位で保存されるため、取得ごとに 1 秒以上ずらした時刻とする
 const prepareFetch = ({
   time,
   qiita = [],
@@ -193,7 +193,7 @@ const selectSourceIds = async ({ db }: { db: ReturnType<typeof createDb> }) =>
     (await db.select().from(sources)).map((source) => [source.slug, source.id]),
   )
 
-// 同じ記事をもう一度取得するケースの 1 回目と 2 回目の取得日時
+// 同じ記事を再度取得するケースの 1 回目と 2 回目の取得日時
 const FIRST_FETCH = "2026-12-13T00:00:00.000Z"
 const SECOND_FETCH = "2026-12-13T12:00:00.000Z"
 
@@ -215,7 +215,7 @@ const SAVED_URLS: Record<string, string[]> = {
   zenn: ["https://zenn.dev/bob/articles/1"],
 }
 
-// index 番目に呼ばれた取得先の slug。取得先の順番は決まっていないため、期待する値は呼ばれた順から組み立てる
+// index 番目に呼び出された取得先の slug。取得先の順番は確定していないため、期待値は呼び出された順から組み立てる
 const slugOf = ({
   requests,
   index,
@@ -242,7 +242,7 @@ describe("importArticles", () => {
         "../../../../server/database/migrations",
       ),
     })
-    // fetch のタイムアウトなどのタイマーは止めず、取得日時を決める Date だけを差し替える
+    // fetch のタイムアウトなどのタイマーは停止せず、取得日時を決定する Date だけを差し替える
     vi.useFakeTimers({ toFake: ["Date"] })
     // 取得件数や失敗のログでテストの出力が埋まらないようにする
     vi.spyOn(console, "log").mockImplementation(() => {})
@@ -250,7 +250,7 @@ describe("importArticles", () => {
   })
 
   afterEach(() => {
-    // close() が失敗しても、時計・fetch・ログは次のテストのために戻しておく
+    // close() が失敗しても、時計・fetch・ログは次のテストのために復元しておく
     vi.useRealTimers()
     vi.unstubAllGlobals()
     vi.restoreAllMocks()
@@ -258,7 +258,7 @@ describe("importArticles", () => {
   })
 
   describe("保存する内容", () => {
-    it("Atom と RSS の記事を、取得先・タイトル・著者・投稿日時・取得日時を付けて保存する", async () => {
+    it("Atom と RSS の記事を、取得先・タイトル・著者・投稿日時・取得日時を付与して保存する", async () => {
       // Arrange
       prepareFetch({
         time: "2026-12-13T00:00:00.000Z",
@@ -320,7 +320,7 @@ describe("importArticles", () => {
       expect(article?.publishedAt).toBeNull()
     })
 
-    it("著者が複数いたら、先頭の 1 人を保存する", async () => {
+    it("著者が複数存在する場合は、先頭の 1 人を保存する", async () => {
       // Arrange
       prepareFetch({
         time: "2026-12-13T00:00:00.000Z",
@@ -335,7 +335,7 @@ describe("importArticles", () => {
       expect(article?.author).toBe("alice")
     })
 
-    it("タイトルの前後に空白がある記事は、空白を除いたタイトルで保存する", async () => {
+    it("タイトルの前後に空白がある記事は、空白を除去したタイトルで保存する", async () => {
       // Arrange
       prepareFetch({
         time: "2026-12-13T00:00:00.000Z",
@@ -398,8 +398,8 @@ describe("importArticles", () => {
     })
   })
 
-  describe("URL の整え方", () => {
-    it("URL から utm_* のクエリだけを除いて保存する", async () => {
+  describe("URL の整形", () => {
+    it("URL から utm_* のクエリだけを除去して保存する", async () => {
       // Arrange
       prepareFetch({
         time: "2026-12-13T00:00:00.000Z",
@@ -421,12 +421,12 @@ describe("importArticles", () => {
       // Assert
       expect(await selectUrls({ db })).toEqual([
         "https://qiita.com/alice/items/1",
-        // 残すクエリは書き直さない（URLSearchParams で消すと q=a+b になる）
+        // 保持するクエリは書き換えない（URLSearchParams で削除すると q=a+b になる）
         "https://qiita.com/alice/items/2?q=a%20b",
       ])
     })
 
-    it("%75tm_source のようにエンコードされたキーも消す", async () => {
+    it("%75tm_source のようにエンコードされたキーも削除する", async () => {
       // Arrange
       prepareFetch({
         time: "2026-12-13T00:00:00.000Z",
@@ -468,7 +468,7 @@ describe("importArticles", () => {
       ])
     })
 
-    it("空のクエリ区間は残す", async () => {
+    it("空のクエリ区間は保持する", async () => {
       // Arrange
       prepareFetch({
         time: "2026-12-13T00:00:00.000Z",
@@ -496,7 +496,7 @@ describe("importArticles", () => {
         feeds: {
           [QIITA_FEED_URL]: {
             body: atomFeed({ entries: [{ url: "items/1", title: "記事 1" }] }),
-            // 取得先の URL を基準にすると https://qiita.com/popular-items/items/1 になり、取り違えに気づける
+            // 取得先の URL を基準にすると https://qiita.com/popular-items/items/1 になり、取り違えを検知できる
             responseUrl: "https://feeds.example.com/qiita/feed.atom",
           },
           [ZENN_FEED_URL]: { body: rssFeed({ entries: [] }) },
@@ -513,11 +513,11 @@ describe("importArticles", () => {
     })
   })
 
-  describe("同じ記事をもう一度取得したとき", () => {
-    // どのケースも、1 回目の状態を Arrange の最後で確かめ、2 回目のあとは行全体を 1 回目の行と比べる。
-    // 1 回目に保存しなかったり値を取り違えたりしても、2 回目の結果だけを見ると通ってしまうため
+  describe("同じ記事を再度取得した場合", () => {
+    // どのケースも、1 回目の状態を Arrange の最後で確認し、2 回目の後は行全体を 1 回目の行と比較する。
+    // 1 回目に保存しなかったり値を取り違えたりしても、2 回目の結果だけを確認すると通過してしまうため
 
-    it("内容が変わらなければ、last_fetched_at だけを進める", async () => {
+    it("内容が変化しなければ、last_fetched_at だけを進める", async () => {
       // Arrange
       prepareFetch({ time: FIRST_FETCH, qiita: [ARTICLE] })
       await importArticles({ db })
@@ -537,7 +537,7 @@ describe("importArticles", () => {
       ])
     })
 
-    it("タイトルが変わったら、タイトルと updated_at を更新する", async () => {
+    it("タイトルが変更されたら、タイトルと updated_at を更新する", async () => {
       // Arrange
       prepareFetch({ time: FIRST_FETCH, qiita: [ARTICLE] })
       await importArticles({ db })
@@ -565,7 +565,7 @@ describe("importArticles", () => {
       ])
     })
 
-    it("著者が変わったら、著者と updated_at を更新する", async () => {
+    it("著者が変更されたら、著者と updated_at を更新する", async () => {
       // Arrange
       prepareFetch({ time: FIRST_FETCH, qiita: [ARTICLE] })
       await importArticles({ db })
@@ -593,7 +593,7 @@ describe("importArticles", () => {
       ])
     })
 
-    it("投稿日時が変わったら、投稿日時と updated_at を更新する", async () => {
+    it("投稿日時が変更されたら、投稿日時と updated_at を更新する", async () => {
       // Arrange
       prepareFetch({ time: FIRST_FETCH, qiita: [ARTICLE] })
       await importArticles({ db })
@@ -621,7 +621,7 @@ describe("importArticles", () => {
       ])
     })
 
-    it("フィードから著者が消えても、前に保存した著者を残し、updated_at も変えない", async () => {
+    it("フィードから著者が欠落しても、以前に保存した著者を保持し、updated_at も変更しない", async () => {
       // Arrange
       prepareFetch({ time: FIRST_FETCH, qiita: [ARTICLE] })
       await importArticles({ db })
@@ -639,13 +639,13 @@ describe("importArticles", () => {
       await importArticles({ db })
 
       // Assert
-      // 著者のない記事を読み飛ばしただけでは last_fetched_at が進まないため、行全体の比較で 2 回目の取得が反映されたことも見る
+      // 著者のない記事を読み飛ばしただけでは last_fetched_at が進まないため、行全体の比較で 2 回目の取得が反映されたことも確認する
       expect(await selectArticles({ db })).toEqual([
         { ...first, lastFetchedAt: new Date(SECOND_FETCH) },
       ])
     })
 
-    it("フィードから投稿日時が消えても、前に保存した投稿日時を残し、updated_at も変えない", async () => {
+    it("フィードから投稿日時が欠落しても、以前に保存した投稿日時を保持し、updated_at も変更しない", async () => {
       // Arrange
       prepareFetch({ time: FIRST_FETCH, qiita: [ARTICLE] })
       await importArticles({ db })
@@ -663,14 +663,14 @@ describe("importArticles", () => {
       await importArticles({ db })
 
       // Assert
-      // 投稿日時のない記事を読み飛ばしただけでは last_fetched_at が進まないため、行全体の比較で 2 回目の取得が反映されたことも見る
+      // 投稿日時のない記事を読み飛ばしただけでは last_fetched_at が進まないため、行全体の比較で 2 回目の取得が反映されたことも確認する
       expect(await selectArticles({ db })).toEqual([
         { ...first, lastFetchedAt: new Date(SECOND_FETCH) },
       ])
     })
 
-    // 著者と投稿日時を同時に入れると、updated_at の判定からどちらかの条件が消えても、もう一方の条件で通ってしまうため、別々に確かめる
-    it("前になかった著者が入ったら、著者と updated_at を更新する", async () => {
+    // 著者と投稿日時を同時に追加すると、updated_at の判定からどちらかの条件が欠落しても、もう一方の条件で通過してしまうため、個別に確認する
+    it("以前になかった著者が追加されたら、著者と updated_at を更新する", async () => {
       // Arrange
       prepareFetch({
         time: FIRST_FETCH,
@@ -698,7 +698,7 @@ describe("importArticles", () => {
       ])
     })
 
-    it("前になかった投稿日時が入ったら、投稿日時と updated_at を更新する", async () => {
+    it("以前になかった投稿日時が追加されたら、投稿日時と updated_at を更新する", async () => {
       // Arrange
       prepareFetch({
         time: FIRST_FETCH,
@@ -728,7 +728,7 @@ describe("importArticles", () => {
   })
 
   describe("URL の重複", () => {
-    it("同じフィードの中で utm_* を消すと同じ URL になる記事は、後に出た方を 1 件だけ保存する", async () => {
+    it("同じフィードの中で utm_* を除去すると同じ URL になる記事は、後に出現した方を 1 件だけ保存する", async () => {
       // Arrange
       prepareFetch({
         time: "2026-12-13T00:00:00.000Z",
@@ -744,13 +744,13 @@ describe("importArticles", () => {
       // Assert
       const saved = await selectArticles({ db })
       expect(saved.map((article) => article.title)).toEqual(["後の記事"])
-      // URL の一意制約と UPSERT だけでも行は 1 件になるため、保存した件数として報告した数も見る
+      // URL の一意制約と UPSERT だけでも行は 1 件になるため、保存した件数として報告した数も確認する
       expect(console.log).toHaveBeenCalledWith("qiita: 1 件を保存しました")
     })
 
-    it("取得先をまたいで URL がぶつかったら、取得先は先に保存したまま、内容を更新する", async () => {
+    it("取得先をまたいで URL が重複したら、取得先は先に保存したものを維持し、内容を更新する", async () => {
       // Arrange
-      // 取得先の順番は決まっていないため、1 回目は Qiita だけ、2 回目は Zenn だけにその URL を入れる
+      // 取得先の順番は確定していないため、1 回目は Qiita だけ、2 回目は Zenn だけにその URL を追加する
       prepareFetch({
         time: "2026-12-13T00:00:00.000Z",
         qiita: [{ url: ARTICLE.url, title: "Qiita のタイトル" }],
@@ -774,8 +774,8 @@ describe("importArticles", () => {
   })
 
   describe("取得の失敗", () => {
-    // 取得先の順番は決まっていないため、先に処理された取得先が失敗しても続けることを、失敗させる取得先を変えた 2 ケースで確認する
-    it("Qiita の取得で失敗しても Zenn の記事は保存し、最後に qiita をエラーで知らせる", async () => {
+    // 取得先の順番は確定していないため、先に処理された取得先が失敗しても処理を継続することを、失敗させる取得先を変更した 2 ケースで確認する
+    it("Qiita の取得で失敗しても Zenn の記事は保存し、最後に qiita をエラーで通知する", async () => {
       // Arrange
       vi.setSystemTime(new Date("2026-12-13T00:00:00.000Z"))
       const requests = stubFeeds({
@@ -785,7 +785,7 @@ describe("importArticles", () => {
       })
 
       // Act & Assert
-      // 実行を Act に分けると、そこで await せずに Promise を持っておくことになり、await を省略しない決まりから外れるため、ここだけ 1 文にまとめる
+      // 実行を Act に分割すると、そこで await せずに Promise を保持することになり、await を省略しない規則から逸脱するため、ここだけ 1 文に集約する
       await expect(importArticles({ db })).rejects.toThrow(
         failureMessage({ slugs: ["qiita"] }),
       )
@@ -798,7 +798,7 @@ describe("importArticles", () => {
       expect(await selectUrls({ db })).toEqual(SAVED_URLS.zenn)
     })
 
-    it("Zenn の取得で失敗しても Qiita の記事は保存し、最後に zenn をエラーで知らせる", async () => {
+    it("Zenn の取得で失敗しても Qiita の記事は保存し、最後に zenn をエラーで通知する", async () => {
       // Arrange
       vi.setSystemTime(new Date("2026-12-13T00:00:00.000Z"))
       const requests = stubFeeds({
@@ -820,7 +820,7 @@ describe("importArticles", () => {
       expect(await selectUrls({ db })).toEqual(SAVED_URLS.qiita)
     })
 
-    it("最初の取得先で fetch 自体が失敗しても、次の取得先は保存し、最後に最初の取得先をエラーで知らせる", async () => {
+    it("最初の取得先で fetch 自体が失敗しても、次の取得先は保存し、最後に最初の取得先をエラーで通知する", async () => {
       // Arrange
       vi.setSystemTime(new Date("2026-12-13T00:00:00.000Z"))
       const requests = stubFeeds({
@@ -830,7 +830,7 @@ describe("importArticles", () => {
       })
 
       // Act & Assert
-      // どちらが最初に呼ばれるかは実行するまで分からないため、期待するメッセージは失敗したあとに呼ばれた順から組み立てる
+      // どちらが最初に呼び出されるかは実行するまで不明なため、期待するメッセージは失敗した後に呼び出された順から組み立てる
       await expect(importArticles({ db })).rejects.toSatisfy(
         (error: unknown) =>
           error instanceof Error &&
@@ -845,7 +845,7 @@ describe("importArticles", () => {
       )
     })
 
-    it("最初の取得先のフィードが壊れていても、次の取得先は保存し、最後に最初の取得先をエラーで知らせる", async () => {
+    it("最初の取得先のフィードが破損していても、次の取得先は保存し、最後に最初の取得先をエラーで通知する", async () => {
       // Arrange
       vi.setSystemTime(new Date("2026-12-13T00:00:00.000Z"))
       const requests = stubFeeds({
@@ -869,7 +869,7 @@ describe("importArticles", () => {
       )
     })
 
-    it("最初の取得先に不正な URL の記事があったら、その取得先は先に読んだ記事も含めて保存せず、次の取得先は保存する", async () => {
+    it("最初の取得先に不正な URL の記事が存在したら、その取得先は先に読み込んだ記事も含めて保存せず、次の取得先は保存する", async () => {
       // Arrange
       vi.setSystemTime(new Date("2026-12-13T00:00:00.000Z"))
       const requests = stubFeeds({
@@ -894,7 +894,7 @@ describe("importArticles", () => {
       )
 
       // Assert
-      // 不正な URL 以外の理由（パーサーの失敗など）で落ちても上のエラーは同じになるため、取得先ごとのログに渡った元の例外で失敗した場所を見分ける
+      // 不正な URL 以外の理由（パーサーの失敗など）で失敗しても上記のエラーは同一になるため、取得先ごとのログに受け渡された元の例外で失敗した箇所を判別する
       expect(console.error).toHaveBeenCalledWith(
         `${slugOf({ requests, index: 0 })}: 取得に失敗しました`,
         expect.objectContaining({ code: "ERR_INVALID_URL" }),
@@ -905,10 +905,10 @@ describe("importArticles", () => {
       )
     })
 
-    it("最初の取得先がタイムアウトしても、次の取得先は保存し、最後に最初の取得先をエラーで知らせる", async () => {
+    it("最初の取得先がタイムアウトしても、次の取得先は保存し、最後に最初の取得先をエラーで通知する", async () => {
       // Arrange
       vi.setSystemTime(new Date("2026-12-13T00:00:00.000Z"))
-      // 実際に 30 秒待たないよう、最初の呼び出しの分だけ中断済みの信号を返す
+      // 実際に 30 秒待機しないよう、最初の呼び出しの分だけ中断済みの信号を返却する
       const timeoutSignals: AbortSignal[] = []
       const timeout = vi
         .spyOn(AbortSignal, "timeout")
@@ -920,7 +920,7 @@ describe("importArticles", () => {
           timeoutSignals.push(controller.signal)
           return controller.signal
         })
-      // 失敗は中断済みの信号を受け取ったことだけで起こすため、firstFailure は使わない
+      // 失敗は中断済みの信号を受信したことだけで発生させるため、firstFailure は使用しない
       const requests = stubFeeds({ qiita: [ARTICLE], zenn: [ZENN_ARTICLE] })
 
       // Act & Assert
@@ -941,11 +941,11 @@ describe("importArticles", () => {
       )
     })
 
-    it("両方の取得先が失敗したら、最後のエラーに両方の取得先を処理した順に並べる", async () => {
+    it("両方の取得先が失敗したら、最後のエラーに両方の取得先を処理した順に列挙する", async () => {
       // Arrange
       vi.setSystemTime(new Date("2026-12-13T00:00:00.000Z"))
-      // 今は取得先が Qiita、Zenn の順に処理され、名前順と同じになる。名前順に並べ替える誤りに気づけるよう、
-      // Qiita を入れ直して後ろに回し、名前順と違う順で処理されるようにする
+      // 現在は取得先が Qiita、Zenn の順に処理され、名前順と同一になる。名前順に並び替える誤りを検知できるよう、
+      // Qiita を再登録して末尾に移動し、名前順と異なる順で処理されるようにする
       const [qiita] = await db
         .delete(sources)
         .where(eq(sources.slug, "qiita"))
@@ -982,7 +982,7 @@ describe("importArticles", () => {
       )
 
       // Assert
-      // 名前順と違う順で処理されたことを確かめておかないと、名前順に並べ替える誤りがあっても上の確認が通ってしまう
+      // 名前順と異なる順で処理されたことを確認しておかないと、名前順に並び替える誤りがあっても上記の確認を通過してしまう
       expect(requests.map((request) => request.url)).toEqual([
         ZENN_FEED_URL,
         QIITA_FEED_URL,

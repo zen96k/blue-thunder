@@ -44,7 +44,7 @@ jobs:
   migrate:
     needs: check
     uses: ./.github/workflows/migrate-database.yml
-    # デプロイ用の VERCEL_TOKEN などを渡さないよう、inherit ではなく必要な Secrets のみを指定する
+    # デプロイ用の VERCEL_TOKEN などを受け渡さないよう、inherit ではなく必要な Secrets のみを指定する
     secrets:
       NUXT_DATABASE_URL: ${{ secrets.NUXT_DATABASE_URL }}
       NUXT_DATABASE_AUTH_TOKEN: ${{ secrets.NUXT_DATABASE_AUTH_TOKEN }}

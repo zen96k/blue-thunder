@@ -1,18 +1,18 @@
-// PostToolUse フックで、Codex の検証が「指摘なし」で終わったら、検証した返答を「そのまま送る」指示と一緒に Claude に渡す
-// 指摘なしのあとに Claude が言い回しを整えて送り、Stop フック（require-codex-verify.js）に止められることが続いたため。
-// Stop フックは止められても、整えた文はもう画面に出ているので、送る前に検証した文を目の前に置いて整え直しを防ぐ
-// （表示の前に止めたり書き換えたりできるフックはない。MessageDisplay は表示を行のまとまりごとに置き換えるだけで、文全体を比べられない）
+// PostToolUse フックで、Codex の検証が「指摘なし」で終了したら、検証した返答を「そのまま送る」指示と共に Claude に渡す
+// 指摘なしの後に Claude が言い回しを整えて送信し、Stop フック（require-codex-verify.js）に阻止されることが続いたため。
+// Stop フックで阻止しても、整えた文は既に画面に表示されているため、送信前に検証した文を提示して再調整を防止する
+// （表示の前に阻止したり書き換えたりできるフックはない。MessageDisplay は表示を行のまとまりごとに置換するのみで、文全体を比較できない）
 const fs = require('fs')
 
-// Codex を task で起動したコマンドの形。require-codex-verify.js と同じ形だけを認める
-// （どこかに codex-companion.mjs があるだけのコマンドを、検証と取り違えないため）
+// Codex を task で起動したコマンドの形。require-codex-verify.js と同じ形のみを許容する
+// （どこかに codex-companion.mjs を含むだけのコマンドを、検証と混同しないため）
 const SAFE_PATH = '[\\w./][\\w./-]*'
 const CODEX_TASK_FIRST_LINE = new RegExp(`^(cd ${SAFE_PATH} && )?(timeout \\d+ )?node ${SAFE_PATH}/codex-companion\\.mjs task( --fresh)?( --model [\\w.-]+)?( --effort [\\w-]+)? "\\$\\(cat <<'(\\w+)'$`)
 const CODEX_TASK_LAST_LINE = /^\)" 2>&1$/
-// 結論は、ターンの終わりの行より後の最後の空でない行だけで判断する（Codex が引用した結論の形の行と取り違えないため）
+// 結論は、ターンの終わりの行より後の最後の空でない行のみで判断する（Codex が引用した結論の形の行と混同しないため）
 const CODEX_TURN_FINISHED_LINE = /^\[codex\] Turn complet/
 const CODEX_CONCLUSION = /^(?:指摘件数: ?(\d+)|指摘なし)\s*$/
-// 結果の末尾にハーネスが足す行（Codex の出力ではない）。require-codex-verify.js と同じく除いて結論を読む
+// 結果の末尾にハーネスが追加する行（Codex の出力ではない）。require-codex-verify.js と同じく除外して結論を読み取る
 const HARNESS_TRAILER_LINE = /^Shell cwd was reset to /
 const REPLY_START = '【返答ここから】'
 const REPLY_END = '【返答ここまで】'
@@ -45,7 +45,7 @@ function agreed(text) {
   return Boolean(match) && (match[1] === undefined || Number(match[1]) === 0)
 }
 
-// 印だけの行のあいだ（最初の開始の行から最後の終わりの行まで）。Stop フックが比べる範囲と同じにする
+// 印だけの行のあいだ（最初の開始の行から最後の終わりの行まで）。Stop フックが比較する範囲と統一する
 function verifiedReplyOf(prompt) {
   const lines = prompt.split('\n')
   const start = lines.findIndex(line => line.trim() === REPLY_START)
@@ -65,7 +65,7 @@ function main() {
 
   const rule = '言い回しを整えたり、箇条書きに直したり、前置きや「Codex で検証した」などを足したりしないでください（足した文は検証されておらず、Stop フックに止められても、その文はもう画面に出ています）。'
   const withBody = `Codex の検証は「指摘なし」でした。ユーザーへの返答は、下の印のあいだの文をそのまま送ってください。${rule}\n〔送る返答ここから〕\n${reply}\n〔送る返答ここまで〕`
-  // 上限を超えるときは文を添えない。途中で切った文に「そのまま送る」を付けると、切れた文を送らせてしまうため
+  // 上限を超える場合は文を添付しない。途中で切断した文に「そのまま送る」を付けると、切断された文を送信させてしまうため
   const additionalContext = withBody.length <= CONTEXT_MAX_CHARS
     ? withBody
     : `Codex の検証は「指摘なし」でした。ユーザーへの返答は、いま呼んだ Codex の依頼文の${REPLY_START}〜${REPLY_END}のあいだの文をそのまま送ってください（長いのでここには添えていません）。${rule}`
@@ -74,7 +74,7 @@ function main() {
   }))
 }
 
-// 判定できなくても検証そのものは Stop フックが見るので、ここでは何もせずに通す
+// 判定できなくても検証そのものは Stop フックが検査するため、ここでは何もせずに通過させる
 try {
   main()
 } catch {

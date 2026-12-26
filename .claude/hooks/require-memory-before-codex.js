@@ -1,28 +1,28 @@
-// PreToolUse フック（Bash）で、Codex の検証を呼ぶ前に、検証の決め事のメモリを読み直したか・呼び方が決め事どおりかを確かめ、外れていれば止める
-// 判定：コマンドが codex-companion.mjs を task で呼ぶときだけ見る。
-//   ・セッションで初めての呼び出しも含め、前回の Codex の呼び出しのあとにメモリ（MEMORY_FILE）を全文 Read していないと止める（limit・offset 付きは数えない）
-//   ・Stop フック（require-codex-verify.js）が検証と認める形（ヒアドキュメント・`)" 2>&1` で終わる・後ろに別のコマンドがない）でないと止める
-//   ・--model に値がない、依頼文に「要修正」や返答の印がないと止める
-//   ・返答の印の外の依頼文に、確認の範囲を返答に限る語（SCOPE_PHRASES）がないと止める
-//   ・同じターンの前回の Codex が「指摘件数: N」（1以上）で終わっていたら、2回目の見させ方の語（FOLLOW_UP_PHRASES）がないと止める
-// メモリに「読み直す」と書くだけでは読み飛ばし、呼び方を誤って検証が数えられずにループしたことがあるため。
-// limit 付きで frontmatter だけを読んで本文の決め事を読まず、2回目以降も全文を見直させて検証が収束しなかったこともある。
-// 語の有無で見るだけなので、決め事どおりの書き方を強制する程度で、言い回しを工夫すれば通る
+// PreToolUse フック（Bash）で、Codex の検証を呼び出す前に、検証の決め事のメモリを再読したか・呼び出し方が決め事どおりかを確認し、逸脱していれば阻止する
+// 判定：コマンドが codex-companion.mjs を task で呼び出すときのみ検査する。
+//   ・セッションで初めての呼び出しも含め、前回の Codex の呼び出しの後にメモリ（MEMORY_FILE）を全文 Read していないと阻止する（limit・offset 付きは数えない）
+//   ・Stop フック（require-codex-verify.js）が検証と認める形（ヒアドキュメント・`)" 2>&1` で終わる・後ろに別のコマンドがない）でないと阻止する
+//   ・--model に値がない、依頼文に「要修正」や返答の印がないと阻止する
+//   ・返答の印の外の依頼文に、確認の範囲を返答に限定する語（SCOPE_PHRASES）がないと阻止する
+//   ・同じターンの前回の Codex が「指摘件数: N」（1以上）で終了していたら、2回目の確認のさせ方の語（FOLLOW_UP_PHRASES）がないと阻止する
+// メモリに「読み直す」と記載するだけでは読み飛ばし、呼び出し方を誤って検証が数えられずにループしたことがあるため。
+// limit 付きで frontmatter のみを読み込んで本文の決め事を読まず、2回目以降も全文を再確認させて検証が収束しなかったこともある。
+// 語の有無を検査するのみのため、決め事どおりの記述を強制する程度で、言い回しを工夫すれば通過する
 const fs = require('fs')
 const path = require('path')
 
-// 検証の決め事のメモリのファイル名。transcript と同じプロジェクトのフォルダの memory/ にあるものだけを数える（別のプロジェクトの同名のファイルと取り違えないため）
+// 検証の決め事のメモリのファイル名。transcript と同じプロジェクトのフォルダの memory/ にあるもののみを数える（別のプロジェクトの同名のファイルと混同しないため）
 const MEMORY_FILE_NAME = 'feedback-codex-verify.md'
 
-// Codex を task で呼んでいるか。コマンドの最初の行（Stop フックと同じく前後の空白・空行は除く）の頭（前に `cd <パス> &&` や `timeout <秒>` があってもよい）で
-// node から起動するものだけを拾い、`node "$dir/codex-companion.mjs" task` のように引用符が挟まる形も含める。
-// ファイル名はパスの区切りのあとから、引用符は対にして、パスにシェルの演算子を含めず、task は空白か行末までで区切る
-// （文字列を表示するだけのコマンドや、ヒアドキュメントの中の文、名前が似た別のファイルやサブコマンド、別のコマンドに分かれたものを、呼び出しと取り違えないため）
+// Codex を task で呼び出しているか。コマンドの最初の行（Stop フックと同じく前後の空白・空行は除外する）の先頭（前に `cd <パス> &&` や `timeout <秒>` があってもよい）で
+// node から起動するもののみを抽出し、`node "$dir/codex-companion.mjs" task` のように引用符が挟まる形も含める。
+// ファイル名はパスの区切りの後から、引用符は対にして、パスにシェルの演算子を含めず、task は空白か行末までで区切る
+// （文字列を表示するだけのコマンドや、ヒアドキュメントの中の文、名前が似た別のファイルやサブコマンド、別のコマンドに分割されたものを、呼び出しと混同しないため）
 const SCRIPT_DIR = '([^\\s\'"`;&|<>()]*\\/)?'
 const CODEX_SCRIPT = `(?:"${SCRIPT_DIR}codex-companion\\.mjs"|'${SCRIPT_DIR}codex-companion\\.mjs'|${SCRIPT_DIR}codex-companion\\.mjs)`
 const CODEX_TASK_START = new RegExp(`^(cd\\s+\\S+\\s*&&\\s*)?(timeout\\s+\\d+\\s+)?node\\s+${CODEX_SCRIPT}\\s+task(?=\\s|$)`)
 
-// 以下の3つは require-codex-verify.js と同じ形にそろえる（ここで通っても Stop フックで検証と数えられない、を防ぐため）
+// 以下の3つは require-codex-verify.js と同じ形に統一する（ここで通過しても Stop フックで検証と数えられない、を防止するため）
 const SAFE_PATH = '[\\w./][\\w./-]*'
 const CODEX_TASK_FIRST_LINE = new RegExp(`^(cd ${SAFE_PATH} && )?(timeout \\d+ )?node ${SAFE_PATH}/codex-companion\\.mjs task( --fresh)?( --model [\\w.-]+)?( --effort [\\w-]+)? "\\$\\(cat <<'(\\w+)'$`)
 const CODEX_TASK_LAST_LINE = /^\)" 2>&1$/
@@ -30,18 +30,18 @@ const REPLY_START = '【返答ここから】'
 const REPLY_END = '【返答ここまで】'
 const MUST_FIX_RULE = '要修正'
 const MODEL_OPTION = / --model [\w.-]+/
-// メモリの「確認の範囲を『下の返答（報告）の文だけ。書いていないことは対象外』と限る」に合わせる
+// メモリの「確認の範囲を『下の返答（報告）の文だけ。書いていないことは対象外』と限る」に準拠する
 const SCOPE_PHRASES = ['返答の文だけ', '書いていないことは対象外']
-// メモリの「2回目からは…前回の要修正の指摘・直し方…『指摘が解消したか』と『変えた箇所に新しい誤りがないか』だけを見させる」に合わせる
+// メモリの「2回目からは…前回の要修正の指摘・直し方…『指摘が解消したか』と『変えた箇所に新しい誤りがないか』だけを見させる」に準拠する
 const FOLLOW_UP_PHRASES = ['前回の要修正', '指摘が解消したか', '変えた箇所に新しい誤りがないか']
 // Codex の出力の終わり。Stop フックと同じく、ターンの終わりの行より後の、最後の空でない行を結論とみなす
-// 「Turn completed.」のほか「Turn completion inferred …」の行で終わることもある
+// 「Turn completed.」のほか「Turn completion inferred …」の行で終了することもある
 const CODEX_TURN_FINISHED_LINE = /^\[codex\] Turn complet/
 const MUST_FIX_COUNT = /^指摘件数: ?(\d+)\s*$/
-// 結果の末尾にハーネスが足す行（Codex の出力ではない）
+// 結果の末尾にハーネスが追加する行（Codex の出力ではない）
 const HARNESS_TRAILER_LINE = /^Shell cwd was reset to /
 
-// transcript は長いセッションで大きくなるので、末尾から区切って読み、判定がついたところで止める
+// transcript は長いセッションで肥大化するため、末尾から分割して読み込み、判定がついたところで停止する
 const TRANSCRIPT_CHUNK_BYTES = 8 * 1024 * 1024
 
 function readStdin() {
@@ -58,13 +58,13 @@ function memoryFileOf(transcriptPath) {
   return path.join(path.dirname(path.resolve(transcriptPath)), 'memory', MEMORY_FILE_NAME)
 }
 
-// 全文の Read だけを数える（limit・offset 付きだと frontmatter だけ読んで本文を読み飛ばせるため）
+// 全文の Read のみを数える（limit・offset 付きだと frontmatter のみ読み込んで本文を読み飛ばせるため）
 function isMemoryRead(item, memoryFile) {
   return item.name === 'Read' && path.resolve(item.input?.file_path || '/') === memoryFile &&
     item.input?.limit == null && item.input?.offset == null
 }
 
-// 人が入力した発言か（ツール結果・フックが差し込んだメッセージ・通知・コンパクションの要約は除く）。Stop フックの isHumanPrompt と同じ見方
+// 人が入力した発言か（ツール結果・フックが挿入したメッセージ・通知・コンパクションの要約は除外する）。Stop フックの isHumanPrompt と同じ判定方法
 function isHumanPrompt(entry) {
   if (entry.type !== 'user' || entry.isMeta || entry.isCompactSummary) return false
   if (entry.origin && entry.origin.kind !== 'human') return false
@@ -79,7 +79,7 @@ function resultText(item) {
   return ''
 }
 
-// Codex の出力から、要修正の件数（「指摘件数: N」）を読む。結論の形でなければ null
+// Codex の出力から、要修正の件数（「指摘件数: N」）を読み取る。結論の形でなければ null
 function mustFixCount(text) {
   const lines = text.split('\n')
   let finished = -1
@@ -110,7 +110,7 @@ function scanBackward(transcriptPath, judgeEntry, atStart) {
       fs.readSync(fd, chunk, 0, length, position)
       const buffer = Buffer.concat([chunk, carry])
       let end = buffer.length
-      // 多バイト文字を途中で切らないよう、改行のバイトで区切ってから行ごとに見る
+      // 多バイト文字を途中で切断しないよう、改行のバイトで分割してから行ごとに判定する
       for (let i = buffer.length - 1; i >= 0; i--) {
         if (buffer[i] !== 0x0a) continue
         const judged = judgeLine(buffer.subarray(i + 1, end))
@@ -127,10 +127,10 @@ function scanBackward(transcriptPath, judgeEntry, atStart) {
 }
 
 // 前回の Codex の呼び出しより後に、メモリの全文の Read が成功しているか。
-// 末尾から読み、成功した Read の呼び出しに先に出会えば true、Codex の呼び出しか記録の先頭に先に出会えば false
-// （結果は呼び出しより後ろにあるので、末尾から読むと結果を先に見る）
-// 今まさに確かめている呼び出しが記録に書かれていることがあるので、その id は数えない。
-// 前回の呼び出しより前に始めた Read は、結果が後から届いても数えない（前回の呼び出しのあとに読み直す、という決め事のため）
+// 末尾から読み込み、成功した Read の呼び出しに先に遭遇すれば true、Codex の呼び出しか記録の先頭に先に遭遇すれば false
+// （結果は呼び出しより後方にあるため、末尾から読み込むと結果を先に参照する）
+// 現在確認している呼び出しが記録に書き込まれていることがあるため、その id は数えない。
+// 前回の呼び出しより前に開始した Read は、結果が後から届いても数えない（前回の呼び出しの後に再読する、という決め事のため）
 function readMemorySinceLastCodex(transcriptPath, currentToolUseId) {
   const memoryFile = memoryFileOf(transcriptPath)
   const okResultIds = new Set()
@@ -146,8 +146,8 @@ function readMemorySinceLastCodex(transcriptPath, currentToolUseId) {
   }, false)
 }
 
-// 同じターン（最後の人の発言より後）の前回の Codex の呼び出しが、要修正の指摘（「指摘件数: N」の N が1以上）で終わったか。
-// 人の発言か記録の先頭に先に出会えば false（新しい依頼の1回目なので、全文を見させてよい）
+// 同じターン（最後の人の発言より後）の前回の Codex の呼び出しが、要修正の指摘（「指摘件数: N」の N が1以上）で終了したか。
+// 人の発言か記録の先頭に先に遭遇すれば false（新しい依頼の1回目のため、全文を確認させてよい）
 function lastCodexHadMustFix(transcriptPath, currentToolUseId) {
   const results = new Map()
   return scanBackward(transcriptPath, entry => {
@@ -178,7 +178,7 @@ function missingPhrases(text, phrases) {
   return phrases.filter(phrase => !text.includes(phrase))
 }
 
-// 呼び方の決め事から外れている点を並べる
+// 呼び出し方の決め事から逸脱している点を列挙する
 function formProblems(command) {
   const problems = []
   const [first, ...rest] = command.trim().split('\n')
@@ -192,7 +192,7 @@ function formProblems(command) {
     }
   }
   if (!MODEL_OPTION.test(first)) problems.push('--model に値が指定されていません')
-  // 印と「要修正」は Stop フックと同じ見方をする（印は単独の行で開始・終わりの順、「要修正」は印で挟んだ返答の外）
+  // 印と「要修正」は Stop フックと同じ判定方法をとる（印は単独の行で開始・終了の順、「要修正」は印で挟んだ返答の外）
   const start = rest.findIndex(line => line.trim() === REPLY_START)
   const end = rest.findLastIndex(line => line.trim() === REPLY_END)
   const marked = start !== -1 && end > start
@@ -236,7 +236,7 @@ function main(input) {
   if (reasons.length > 0) deny(reasons.join('\n'))
 }
 
-// 判定できなかったときに黙って通すと、読み直しの強制が気づかれないまま外れるので、Codex の呼び出しだけ止めて知らせる
+// 判定できなかったときに黙って通過させると、再読の強制が気付かれないまま解除されるため、Codex の呼び出しのみ阻止して通知する
 let input = {}
 try {
   input = readStdin()
