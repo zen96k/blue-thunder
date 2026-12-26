@@ -24,6 +24,7 @@ Qiita と Zenn の人気記事を収集して表示する、個人用の Web ア
 - `web/` の依存パッケージのインストール（`npm ci`）
 - ローカルの DB を格納する `web/.data` フォルダの作成
 - `.env` が存在しなければ、サンプル（`.env.example`）からのコピー（`.devcontainer/.env` と `web/.env`。既に存在する場合は上書きしません）
+- e2e テストで使用する Chromium のインストール
 
 ### 2. `web/.env` を確認する
 

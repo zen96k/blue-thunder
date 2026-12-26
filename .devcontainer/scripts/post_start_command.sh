@@ -23,3 +23,8 @@ pids+=($!)
 for pid in "${pids[@]}"; do
   wait "${pid}"
 done
+
+# e2e テストで使用する Chromium と、その実行に必要なシステムのライブラリをインストールする
+if ! npx playwright-core install --with-deps chromium; then
+  echo "警告: Playwright の Chromium のインストールに失敗しました。e2e テストを実行する前に、web で npx playwright-core install --with-deps chromium を再実行してください" >&2
+fi
