@@ -24,6 +24,7 @@ Qiita と Zenn の人気記事を収集して表示する、個人用の Web ア
 - `web/` の依存パッケージのインストール（`npm ci`）
 - ローカルの DB を格納する `web/.data` フォルダの作成
 - `.env` が存在しなければ、サンプル（`.env.example`）からのコピー（`.devcontainer/.env` と `web/.env`。既に存在する場合は上書きしません）
+- e2e テストで使用する Chromium のインストール
 
 ### 2. `web/.env` を確認する
 
@@ -44,7 +45,7 @@ npx drizzle-kit migrate
 
 ### 4. 記事を取得する
 
-Qiita・Zenn のフィードから記事を取得して、DB に保存します。DB に記事がない場合、画面には「記事はまだありません」と表示されます。
+Qiita・Zenn のフィードから記事を取得して、DB に保存します。DB に記事がない場合、画面には「記事がありません」と表示されます。
 
 ```bash
 node --env-file=.env scripts/import-articles.ts
@@ -87,10 +88,18 @@ OAuth で認証します。開発コンテナ内で Claude Code を開き、`.mc
 | `npm run lint`                                    | ESLint で検査する                                                         |
 | `npm run format`                                  | Prettier で整形する                                                       |
 | `npm run typecheck`                               | 型を検査する                                                              |
-| `npm test`                                        | テストを実行する                                                          |
+| `npm test`                                        | 全てのテスト（単体テスト・e2e テスト）を実行する                          |
+| `npx vitest run --project unit`                   | 単体テストのみを実行する                                                  |
+| `npx vitest run --project e2e`                    | e2e テストのみを実行する                                                  |
 | `npx drizzle-kit generate`                        | スキーマ（`server/database/schema/`）の変更からマイグレーションを作成する |
 | `npx drizzle-kit migrate`                         | マイグレーションを DB に適用する                                          |
 | `node --env-file=.env scripts/import-articles.ts` | Qiita・Zenn のフィードから記事を取得して DB に保存する                    |
+
+### テスト
+
+- 単体テスト（`test/unit/`）は、サーバー側の処理を個別に確認します。
+- e2e テスト（`test/e2e/`）は、アプリをビルドして起動し、トップ画面をブラウザ（Chromium）で、記事の API を HTTP のリクエストで確認します。DB にはテスト専用の一時的な SQLite を使用し、`web/.env` や環境変数で指定した DB には接続しません。
+- Chromium が存在せず e2e テストが失敗する場合は、`npx playwright-core install --with-deps chromium` を実行してください。
 
 ## 本番環境
 
@@ -105,7 +114,7 @@ OAuth で認証します。開発コンテナ内で Claude Code を開き、`.mc
 
 main への push で、GitHub Actions（`.github/workflows/deploy-production.yml`）が次の処理を順に実行します。前の処理が失敗した場合、以降の処理は実行されません。
 
-1. 検査（テスト・ESLint・型チェック）
+1. 検査（単体テスト・e2e テスト・ESLint・型チェック）
 2. 本番の DB へのマイグレーション（下記のワークフローを呼び出す）
 3. Vercel の本番環境へのデプロイ（Vercel CLI）
 

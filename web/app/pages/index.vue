@@ -13,7 +13,7 @@
       v-else-if="data && data.total === 0"
       class="text-muted"
     >
-      記事はまだありません
+      記事がありません
     </p>
 
     <template v-else-if="data">

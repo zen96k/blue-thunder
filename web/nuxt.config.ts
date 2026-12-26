@@ -11,10 +11,15 @@ export default defineNuxtConfig({
   modules: ["@nuxt/eslint", "@nuxt/ui"],
   css: ["~/assets/css/main.css"],
   typescript: {
-    // drizzle.config.ts・scripts/・test/unit/ は Nuxt の既定の型チェック対象に含まれないため追加する
-    // drizzle.config.ts と scripts/ は process を、test/unit/ は node:path を使用するが、TypeScript 6 では Node.js の型が自動では読み込まれないため types に追加する
+    // drizzle.config.ts・vitest.config.ts・scripts/・test/ は Nuxt の既定の型チェック対象に含まれないため追加する
+    // drizzle.config.ts と scripts/ は process を、test/ は node:path などを使用するが、TypeScript 6 では Node.js の型が自動では読み込まれないため types に追加する
     nodeTsConfig: {
-      include: ["../drizzle.config.ts", "../scripts/**/*", "../test/unit/**/*"],
+      include: [
+        "../drizzle.config.ts",
+        "../vitest.config.ts",
+        "../scripts/**/*",
+        "../test/**/*",
+      ],
       compilerOptions: { types: ["node"] },
     },
   },
