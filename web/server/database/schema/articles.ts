@@ -6,12 +6,12 @@ export const articles = sqliteTable("articles", {
   sourceId: integer()
     .notNull()
     .references(() => sources.id),
-  url: text().notNull().unique(), // utm_* のパラメータだけを外して保存し、重複判定に使う
+  url: text().notNull().unique(), // utm_* のパラメータのみを除外して保存し、重複判定に使用する
   title: text().notNull(),
-  // 著者（author）と投稿日時（publishedAt）は、フィードによっては記事ごとに入っていないことがあるため、NULL でも保存できるようにする
+  // 著者（author）と投稿日時（publishedAt）は、フィードによっては記事ごとに含まれていない場合があるため、NULL でも保存可能にする
   author: text(),
   publishedAt: integer({ mode: "timestamp" }),
   createdAt: integer({ mode: "timestamp" }).notNull(), // 初めて取得した日時
-  updatedAt: integer({ mode: "timestamp" }).notNull(), // タイトルなどが変わった日時
-  lastFetchedAt: integer({ mode: "timestamp" }).notNull(), // 最後に取得した日時。今の人気記事の判定に使う
+  updatedAt: integer({ mode: "timestamp" }).notNull(), // タイトルなどが変更された日時
+  lastFetchedAt: integer({ mode: "timestamp" }).notNull(), // 最後に取得した日時。現在の人気記事の判定に使用する
 })

@@ -9,7 +9,7 @@ PROJECT_DIRNAME=$(cd ${SCRIPT_DIRNAME}/../.. && pwd)
 
 cd ${PROJECT_DIRNAME}
 
-# Claude Code / Codex CLI の設定ディレクトリを認証情報・会話履歴以外削除する
+# Claude Code / Codex CLI の設定ディレクトリから、認証情報・会話履歴以外を削除する
 [ -d ${CLAUDE_CONFIG_DIR} ] && find ${CLAUDE_CONFIG_DIR} -mindepth 1 -maxdepth 1 ! -name 'projects' ! -name '.credentials.json' -exec rm -rf {} +
 [ -d ${CODEX_HOME} ] && find ${CODEX_HOME} -mindepth 1 -maxdepth 1 ! -name 'auth.json' ! -name '.credentials.json' -exec rm -rf {} +
 
@@ -22,11 +22,11 @@ mise use -g node
 npm install -g --allow-scripts=@anthropic-ai/claude-code @anthropic-ai/claude-code
 npm install -g @openai/codex
 
-# 13行目で消したプラグインを入れ直す（Claude Code から Codex を使う）
+# 13行目で削除したプラグインを再インストールする（Claude Code から Codex を使用するため）
 mise exec -- claude plugin marketplace add openai/codex-plugin-cc
 mise exec -- claude plugin install codex@openai-codex
 
-# 13行目で消した .claude.json を作り直し、Claude in Chrome を既定で有効にする設定と、このプロジェクトを信頼済みとする設定を書き込む（信頼の記録も .claude.json にあるので、書き込まないとリビルドのたびに信頼のダイアログが出る）
+# 13行目で削除した .claude.json を再作成し、Claude in Chrome を既定で有効にする設定と、このプロジェクトを信頼済みとする設定を書き込む（信頼の記録も .claude.json に格納されるため、書き込まないとリビルドのたびに信頼のダイアログが表示される）
 mise exec -- node -e '
 const fs = require("fs")
 const [file, projectDir] = process.argv.slice(1)
@@ -37,7 +37,7 @@ config.projects[projectDir] = { ...config.projects[projectDir], hasTrustDialogAc
 fs.writeFileSync(file, JSON.stringify(config, null, 2) + "\n")
 ' "${CLAUDE_CONFIG_DIR}/.claude.json" "${PROJECT_DIRNAME}"
 
-# 14行目で消した Codex のユーザー設定に、このプロジェクトを信頼済みとして書き込む（信頼済みでないと .codex/config.toml の MCP サーバーが読まれない）
+# 14行目で削除した Codex のユーザー設定に、このプロジェクトを信頼済みとして書き込む（信頼済みでないと .codex/config.toml の MCP サーバーが読み込まれない）
 mkdir -p ${CODEX_HOME}
 grep -qF "[projects.\"${PROJECT_DIRNAME}\"]" ${CODEX_HOME}/config.toml 2>/dev/null || cat >> ${CODEX_HOME}/config.toml <<EOF
 [projects."${PROJECT_DIRNAME}"]

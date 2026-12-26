@@ -35,7 +35,7 @@
             >
               {{ article.author }}
             </span>
-            <!-- 利用者のブラウザのタイムゾーンで表示する。NuxtTime はハイドレーション前にブラウザ側で文字列を書き換えるため、SSR の HTML との不一致が起きない -->
+            <!-- 利用者のブラウザのタイムゾーンで表示する。NuxtTime はハイドレーション前にブラウザ側で文字列を更新するため、SSR の HTML との不一致が発生しない -->
             <NuxtTime
               v-if="article.publishedAt"
               class="text-muted"
@@ -70,20 +70,20 @@
 <script setup lang="ts">
   const route = useRoute()
 
-  // ページ番号の検証はサーバーに任せ、URL の値をそのまま渡す。画面は応答のページ番号を正として表示する
+  // ページ番号の検証はサーバーに委ね、URL の値をそのまま受け渡す。画面は応答のページ番号を正として表示する
   const { data, error } = await useFetch("/api/articles", {
     query: { page: computed(() => route.query.page) },
   })
 
   /**
-   * UPagination の各ページのリンク先として、page クエリを付けたルートを返す。
+   * UPagination の各ページのリンク先として、page クエリを付与したルートを返す。
    *
-   * ページの切り替えを URL の遷移にし、再読み込みやブラウザの戻るで同じページに戻れるようにする。
-   * UPagination が page を引数に呼ぶため、オブジェクトでは受けない。
+   * ページの切り替えを URL の遷移として実装し、再読み込みやブラウザの戻る操作で同一のページに復帰できるようにする。
+   * UPagination が page を引数として呼び出すため、オブジェクトでは受け取らない。
    */
   const buildPageRoute = (page: number) => ({ query: { page } })
 
-  // Nuxt の既定ではクエリだけの遷移でスクロール位置が保たれ、一覧の下のページ番号を選ぶと新しいページの末尾が表示される。新しい記事の取得後に先頭までスクロールする
+  // Nuxt の既定ではクエリのみの遷移でスクロール位置が保持され、一覧の下部のページ番号を選択すると新しいページの末尾が表示される。新しい記事の取得後に先頭までスクロールする
   watch(
     () => data.value?.page,
     () => {

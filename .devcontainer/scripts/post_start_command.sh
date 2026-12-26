@@ -10,9 +10,9 @@ PROJECT_DIRNAME=$(cd ${SCRIPT_DIRNAME}/../.. && pwd)
 pids=()
 
 cd ${PROJECT_DIRNAME}/web
-# 開発用の SQLite（file:.data/db.sqlite）は、フォルダがないと開けないため先に作る
+# 開発用の SQLite（file:.data/db.sqlite）は、フォルダが存在しないと開けないため、事前に作成する
 mkdir -p .data
-# 接続先の DB の設定がないと drizzle-kit がエラーで止まるため、なければ開発用のサンプルをコピーする（あれば書き換えない）
+# 接続先の DB の設定がないと drizzle-kit がエラーで停止するため、存在しない場合は開発用のサンプルをコピーする（存在する場合は上書きしない）
 if [ ! -f .env ]; then
   cp .env.example .env
 fi

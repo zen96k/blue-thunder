@@ -6,30 +6,30 @@ import { sources } from "../database/schema/sources.ts"
 
 type Source = typeof sources.$inferSelect
 type ArticleInsert = typeof articles.$inferInsert
-// Feed 型はパッケージの入口から export されていないため、parseFeed の戻り値から取る
+// Feed 型はパッケージの入口から export されていないため、parseFeed の戻り値から取得する
 type Feed = ReturnType<typeof parseFeed>
 
-// フィードが応答しないときに、GitHub Actions のジョブを止めたままにしないため
+// フィードが応答しない場合に、GitHub Actions のジョブを停止させたままにしないため
 const FETCH_TIMEOUT_MS = 30_000
 
 /** クエリの1項目（`key=value`）のキーをデコードし、utm_ で始まる計測用のパラメーターかを判定する。 */
 const isTrackingParam = ({ param }: { param: string }) => {
-  // %75tm_source のようにエンコードされたキーも見落とさないよう、デコードしてから判定する
+  // %75tm_source のようにエンコードされたキーも漏れなく検出するよう、デコード後に判定する
   const key = (param.split("=")[0] ?? "").replaceAll("+", " ")
   try {
     return decodeURIComponent(key).startsWith("utm_")
   } catch {
-    // 不正な % を含むキーはデコードできないので、そのままの文字列で判定する
+    // 不正な % を含むキーはデコードできないため、そのままの文字列で判定する
     return key.startsWith("utm_")
   }
 }
 
-/** URL のクエリから utm_* のパラメーターを除いた文字列を返す。クエリがある場合は、引数の URL オブジェクトの search に除去後の値を代入する。 */
+/** URL のクエリから utm_* のパラメーターを除外した文字列を返す。クエリがある場合は、引数の URL オブジェクトの search に除去後の値を代入する。 */
 const removeTrackingParams = ({ url }: { url: URL }) => {
   if (url.search === "") {
     return url.toString()
   }
-  // URLSearchParams で消すと残りのクエリの表記も書き直され、utm_* の有無で同じ記事が別の URL になるため、文字列のまま除く
+  // URLSearchParams で削除すると残りのクエリの表記も変更され、utm_* の有無によって同一の記事が別の URL になるため、文字列のまま除外する
   const params = url.search
     .slice(1)
     .split("&")
@@ -38,7 +38,7 @@ const removeTrackingParams = ({ url }: { url: URL }) => {
   return url.toString()
 }
 
-/** フィードを取得し、パース結果とリダイレクト後の URL を返す。HTTP のエラーとタイムアウトでは例外を投げる。 */
+/** フィードを取得し、パース結果とリダイレクト後の URL を返す。HTTP のエラーとタイムアウトでは例外を送出する。 */
 const fetchFeed = async ({ source }: { source: Source }) => {
   const response = await fetch(source.feedUrl, {
     signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
@@ -46,11 +46,11 @@ const fetchFeed = async ({ source }: { source: Source }) => {
   if (!response.ok) {
     throw new Error(`HTTP ${response.status}`)
   }
-  // 項目の相対 URL はリダイレクト後の URL を基準に解決するため、パース結果と一緒に返す
+  // 項目の相対 URL はリダイレクト後の URL を基準に解決するため、パース結果と併せて返す
   return { feed: parseFeed(await response.text()), baseUrl: response.url }
 }
 
-/** フィードの項目を articles の行に変換する。URL かタイトルのない項目は除き、utm_* を除いた URL が同じ項目は1行にまとめる。 */
+/** フィードの項目を articles の行に変換する。URL またはタイトルのない項目は除外し、utm_* の除去後の URL が同一の項目は1行に集約する。 */
 const buildArticleRows = ({
   source,
   feed,
@@ -62,7 +62,7 @@ const buildArticleRows = ({
   baseUrl: string
   fetchedAt: Date
 }) => {
-  // utm_* を外すと同じ URL になる項目があっても、1 回の INSERT で同じ行を 2 回更新しないよう URL で重複を除く
+  // utm_* を除外すると同一の URL になる項目があっても、1 回の INSERT で同一の行を 2 回更新しないよう URL で重複を排除する
   const rows = new Map<string, ArticleInsert>()
   for (const item of feed.items) {
     const title = item.title?.trim()
@@ -93,12 +93,12 @@ const saveArticles = async ({
   db: LibSQLDatabase
   rows: ArticleInsert[]
 }) => {
-  // 空の配列では INSERT 文を作れないため、DB に触らずに終える
+  // 空の配列では INSERT 文を作成できないため、DB を操作せずに終了する
   if (rows.length === 0) {
     return 0
   }
 
-  // excluded.<列名> は SQL で直接書くため、DB 側の snake_case の列名を使う
+  // excluded.<列名> は SQL に直接記述するため、DB 側の snake_case の列名を使用する
   await db
     .insert(articles)
     .values(rows)
@@ -106,11 +106,11 @@ const saveArticles = async ({
       target: articles.url,
       set: {
         title: sql`excluded.title`,
-        // フィードで著者や投稿日時が消えても、前に取れた値を残す
+        // フィードから著者や投稿日時が欠落しても、以前に取得した値を保持する
         author: sql`coalesce(excluded.author, ${articles.author})`,
         publishedAt: sql`coalesce(excluded.published_at, ${articles.publishedAt})`,
         lastFetchedAt: sql`excluded.last_fetched_at`,
-        // last_fetched_at は毎回進めたいので、setWhere で更新ごと止めずに updated_at だけを条件で切り替える
+        // last_fetched_at は毎回進める必要があるため、setWhere で更新全体を抑止せず、updated_at のみを条件で切り替える
         updatedAt: sql`case
           when excluded.title is not ${articles.title}
             or (excluded.author is not null and excluded.author is not ${articles.author})
@@ -125,18 +125,18 @@ const saveArticles = async ({
 }
 
 /**
- * すべての取得先のフィードを取得し、記事を DB に保存する。失敗した取得先があっても残りを続け、最後に例外を投げる。
+ * すべての取得先のフィードを取得し、記事を DB に保存する。失敗した取得先があっても残りの処理を継続し、最後に例外を送出する。
  *
  * GitHub Actions からも実行するため、Nuxt の useDb() ではなく DB の接続を引数で受け取る。
  */
 export const importArticles = async ({ db }: { db: LibSQLDatabase }) => {
-  // 今の人気記事は取得先ごとの最新の last_fetched_at で見分けるため、1 回の取得では全記事に同じ日時を入れる
-  // 列は秒単位で保存されるので、比較がずれないよう先に秒に切り捨てる
+  // 現在の人気記事は取得先ごとの最新の last_fetched_at で判別するため、1 回の取得では全記事に同一の日時を設定する
+  // 列は秒単位で保存されるため、比較に誤差が生じないよう事前に秒単位へ切り捨てる
   const fetchedAt = new Date(Math.floor(Date.now() / 1000) * 1000)
   const failedSources: string[] = []
 
   for (const source of await db.select().from(sources)) {
-    // 1 つの取得先で失敗しても、ほかの取得先は続ける
+    // 1 つの取得先で失敗しても、他の取得先の処理は継続する
     try {
       const { feed, baseUrl } = await fetchFeed({ source })
       const rows = buildArticleRows({ source, feed, baseUrl, fetchedAt })
