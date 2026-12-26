@@ -79,6 +79,10 @@ jobs:
 
       - run: vercel pull --yes --environment=production
 
+      # GitHub Actions 上の vercel build では Nuxt（Nitro）が node-server 向けに出力し、Vercel 向けの出力が生成されなかったため、プリセットを明示する。
+      # nuxt.config.ts に指定しないのは、ローカルのビルドにも適用されるため
       - run: vercel build --prod
+        env:
+          NITRO_PRESET: vercel
 
       - run: vercel deploy --prebuilt --prod
