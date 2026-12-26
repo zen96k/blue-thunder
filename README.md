@@ -94,7 +94,7 @@ OAuth で認証します。開発コンテナ内で Claude Code を開き、`.mc
 
 ## 本番環境
 
-本番環境には Vercel、本番の DB には Turso を使用します。URL は https://blue-thunder-brown.vercel.app/ です。DB の接続先は `.env` を使用せず、環境変数で指定します（Vercel ではプロジェクトの環境変数〔Production〕、GitHub Actions ではリポジトリの Secrets に登録します）。
+本番環境には Vercel、本番の DB には Turso を使用します。URL は https://blue-thunder.zen96k.vercel.app/ です。DB の接続先は `.env` を使用せず、環境変数で指定します（Vercel ではプロジェクトの環境変数〔Production〕、GitHub Actions ではリポジトリの Secrets に登録します）。
 
 | 環境変数                   | 内容                           |
 | -------------------------- | ------------------------------ |
