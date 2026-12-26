@@ -2,16 +2,17 @@ name: import-articles
 
 on:
   schedule:
-    # 毎時 0 分は GitHub Actions が混みやすく遅れやすいため、分をずらす
+    # 毎時 0 分は GitHub Actions が混雑し遅延しやすいため、0 分以外に設定する
     - cron: "13 9,21 * * *"
       timezone: Asia/Tokyo
   workflow_dispatch:
 
-# 記事の取得とマイグレーションは同じ本番の DB を触るため、同じグループにして同時に走らせない。
-# 走っているジョブのほかに待てるのは 1 つだけで、さらに来ると待っていた方は取り消される（取り消されたものは何も実行していない）
+# 記事の取り込みとマイグレーション（手動・デプロイ時）は同一の本番 DB を操作するため、同じグループとして同時実行を防ぐ。
+# 待機の上限を 100 件とし、待機中の実行（最新のデプロイのマイグレーションを含む）が後続の実行によって取り消されることを防ぐ（上限に達した場合は、後続の実行が取り消される）
 concurrency:
   group: production-database
   cancel-in-progress: false
+  queue: max
 
 permissions:
   contents: read
@@ -26,7 +27,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      # 取得のスクリプトは TypeScript のまま Node で実行するため、型を取り除ける Node 26 を使う
+      # 取り込みのスクリプトは TypeScript のまま Node で実行するため、型の除去に対応した Node 26 を使用する
       - uses: actions/setup-node@v7
         with:
           node-version: 26
