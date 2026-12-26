@@ -58,6 +58,22 @@ describe("トップ画面", () => {
     await page.close()
   })
 
+  it("ページのタイトルにアプリ名を設定する", async () => {
+    // Act
+    await openPage({ path: "/" })
+
+    // Assert
+    expect(await page.title()).toBe("blue-thunder")
+  })
+
+  it("ページの言語を日本語に設定する", async () => {
+    // Act
+    await openPage({ path: "/" })
+
+    // Assert
+    expect(await page.locator("html").getAttribute("lang")).toBe("ja")
+  })
+
   it("記事を投稿日時の新しい順に 20 件表示する", async () => {
     // Arrange: 保存した順と表示順が一致しないよう、古い記事から保存する
     await insertArticles({
