@@ -35,6 +35,7 @@
         "dbaeumer.vscode-eslint",
         "eamodio.gitlens",
         "esbenp.prettier-vscode",
+        "GitHub.vscode-github-actions",
         "MS-CEINTL.vscode-language-pack-ja",
         "openai.chatgpt",
         "vscode-icons-team.vscode-icons",
