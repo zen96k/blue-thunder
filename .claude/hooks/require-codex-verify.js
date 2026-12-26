@@ -9,7 +9,8 @@ const path = require('path')
 
 // 何も調べないツール。調べるツールは増えていき並べると漏れるので、これ以外は全部調査に数える
 // ファイルの編集も、変えた成果物を検証するため調査と同じに数える
-const NON_RESEARCH_TOOL = /^(TodoWrite|AskUserQuestion|EnterPlanMode|ScheduleWakeup|PushNotification|Cron(Create|Delete))$/
+// Workflow は起動時にタスク ID のみを返し、結果は完了通知として届く（通知は調査として扱う）ため、起動のみでは調査として扱わない
+const NON_RESEARCH_TOOL = /^(TodoWrite|AskUserQuestion|EnterPlanMode|ScheduleWakeup|PushNotification|Cron(Create|Delete)|Workflow)$/
 
 // パスやブランチ名に使える文字。シェルの構文を入れられず、オプションと取り違えないよう - で始まらないものだけ
 const SAFE_PATH = '[\\w./][\\w./-]*'
