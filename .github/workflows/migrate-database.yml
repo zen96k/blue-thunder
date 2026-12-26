@@ -1,22 +1,31 @@
 name: migrate-database
 
-# 本番の DB を変えるため、push などで勝手に走らせず、手動の実行（Actions の画面・GitHub CLI・API）のときだけ動かす
+# 本番の DB を変更するため、push などでは直接起動せず、手動実行（Actions の画面・GitHub CLI・API）と、
+# デプロイ（deploy-production）からの呼び出しの場合のみ実行する。呼び出しとするのは、デプロイ時も同一の手順・排他制御でマイグレーションするため
 on:
   workflow_dispatch:
-
-# 記事の取得とマイグレーションは同じ本番の DB を触るため、同じグループにして同時に走らせない。
-# 走っているジョブのほかに待てるのは 1 つだけで、さらに来ると待っていた方は取り消される（取り消されたものは何も実行していない）
-concurrency:
-  group: production-database
-  cancel-in-progress: false
+  workflow_call:
+    secrets:
+      NUXT_DATABASE_URL:
+        required: true
+      NUXT_DATABASE_AUTH_TOKEN:
+        required: true
 
 permissions:
   contents: read
 
 jobs:
   migrate:
-    # 手で実行するときはブランチを選べるため、main に入る前のマイグレーションを本番に当てないよう main だけに限る
+    # 手動実行ではブランチを選択できるため、main に取り込まれる前のマイグレーションを本番に適用しないよう、main に限定する。
+    # デプロイから呼び出された場合も、github.ref は呼び出し元（main への push）の値となる
     if: github.ref == 'refs/heads/main'
+    # 記事の取り込みとマイグレーション（手動・デプロイ時）は同一の本番 DB を操作するため、同じグループとして同時実行を防ぐ。
+    # 待機の上限を 100 件とし、待機中の実行（最新のデプロイのマイグレーションを含む）が後続の実行によって取り消されることを防ぐ（上限に達した場合は、後続の実行が取り消される）。
+    # 呼び出された場合にワークフロー単位の concurrency が有効かは公式ドキュメントに記載がないため、ジョブ単位で指定する
+    concurrency:
+      group: production-database
+      cancel-in-progress: false
+      queue: max
     runs-on: ubuntu-latest
     timeout-minutes: 10
     defaults:
@@ -33,7 +42,7 @@ jobs:
 
       - run: npm ci
 
-      # drizzle.config.ts は NUXT_DATABASE_URL がないとエラーで止まるため、Secrets の登録漏れでローカル向けの DB に当たることはない
+      # drizzle.config.ts は NUXT_DATABASE_URL が未設定の場合にエラーで停止するため、Secrets の登録漏れによってローカル向けの DB に接続されることはない
       - run: npx drizzle-kit migrate
         env:
           NUXT_DATABASE_URL: ${{ secrets.NUXT_DATABASE_URL }}
