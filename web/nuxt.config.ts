@@ -2,6 +2,7 @@
 export default defineNuxtConfig({
   compatibilityDate: "2025-07-15",
   devtools: { enabled: true },
+  app: { head: { title: "blue-thunder", htmlAttrs: { lang: "ja" } } },
   runtimeConfig: {
     // 接続先は NUXT_DATABASE_URL・NUXT_DATABASE_AUTH_TOKEN で指定する（開発時は web/.env）。
     // 設定を失念した際にローカルの SQLite を暗黙に使用しないよう、既定値は保持しない
