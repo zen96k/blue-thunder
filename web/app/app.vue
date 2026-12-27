@@ -1,8 +1,12 @@
 <template>
-  <UApp>
-    <div>
-      <NuxtRouteAnnouncer />
+  <UApp :locale="ja">
+    <NuxtRouteAnnouncer />
+    <NuxtLayout>
       <NuxtPage />
-    </div>
+    </NuxtLayout>
   </UApp>
 </template>
+
+<script setup lang="ts">
+  import { ja } from "@nuxt/ui/locale"
+</script>
