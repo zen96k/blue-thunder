@@ -1,6 +1,6 @@
 <template>
   <UContainer class="py-8">
-    <h1 class="mb-6 text-2xl font-bold">記事一覧</h1>
+    <h1 class="mb-6 text-lg font-bold">記事一覧</h1>
 
     <UAlert
       v-if="error"
@@ -57,7 +57,7 @@
             />
           </div>
           <ULink
-            class="mt-1 block text-lg font-semibold text-highlighted hover:underline"
+            class="mt-1 block text-base font-semibold text-highlighted hover:underline"
             rel="noopener noreferrer"
             target="_blank"
             :to="article.url"

@@ -2,10 +2,10 @@ import { eq } from "drizzle-orm"
 import { migrate } from "drizzle-orm/libsql/migrator"
 import { join } from "node:path"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { importArticles } from "../../../../server/articles/import-articles.ts"
 import { createDb } from "../../../../server/database/client.ts"
 import { articles } from "../../../../server/database/schema/articles.ts"
 import { sources } from "../../../../server/database/schema/sources.ts"
-import { importArticles } from "../../../../server/feeds/import-articles.ts"
 
 // マイグレーション 0001_seed_sources.sql で登録される取得先のフィード。取得処理が DB の取得先から URL を読み込む処理まで通すため、取得先は DB に追加せずマイグレーションのものを使用する
 const QIITA_FEED_URL = "https://qiita.com/popular-items/feed.atom"

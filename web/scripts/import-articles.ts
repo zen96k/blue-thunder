@@ -1,5 +1,5 @@
+import { importArticles } from "../server/articles/import-articles.ts"
 import { createDb } from "../server/database/client.ts"
-import { importArticles } from "../server/feeds/import-articles.ts"
 
 // GitHub Actions から定期実行する。接続先は Nuxt と同一の環境変数から取得する
 const db = createDb({

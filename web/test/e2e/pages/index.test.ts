@@ -1,4 +1,4 @@
-import { createPage, url } from "@nuxt/test-utils/e2e"
+import { url } from "@nuxt/test-utils/e2e"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import {
   ARTICLE_ORIGIN,
@@ -6,50 +6,26 @@ import {
   buildTitles,
   insertArticles,
 } from "../support/articles-db.ts"
+import {
+  getPagination,
+  listTitles,
+  openPage,
+  waitForCurrentPage,
+  type Page,
+  type PaginationPosition,
+} from "../support/page.ts"
 import { setupApp } from "../support/setup-app.ts"
-
-type Page = Awaited<ReturnType<typeof createPage>>
-type PaginationPosition = "上" | "下"
 
 const { db } = await setupApp({ browser: true })
 
 describe("トップ画面", () => {
   let page: Page
 
-  // 外部のサイトの状態に結果が左右されないよう、テスト対象のサーバー以外への通信は空のページで応答する
-  const openPage = async ({ path }: { path: string }) => {
-    page = await createPage()
-    const { origin } = new URL(url("/"))
-    await page.context().route(
-      (requestUrl) => requestUrl.origin !== origin,
-      async (route) => {
-        await route.fulfill({ contentType: "text/html", body: "" })
-      },
-    )
-    await page.goto(url(path), { waitUntil: "hydration" })
-  }
-
-  const listTitles = async () =>
-    await page.getByRole("listitem").getByRole("link").allInnerTexts()
-
   // 記事の表示項目を、画面に表示される順の文字列の配列で返す
   const listItemTexts = async () =>
     (await page.getByRole("listitem").innerText())
       .split("\n")
       .filter((text) => text !== "")
-
-  const getPagination = ({ position }: { position: PaginationPosition }) =>
-    page.getByRole("navigation", { name: `ページ選択（${position}）` })
-
-  // ページ番号の表示は記事の取得後に更新されるため、記事の一覧の切り替わりの待機にも使用する
-  const waitForCurrentPage = async ({ pageNumber }: { pageNumber: number }) => {
-    for (const position of ["上", "下"] as const) {
-      await getPagination({ position })
-        .locator('[aria-current="page"]')
-        .getByText(String(pageNumber), { exact: true })
-        .waitFor()
-    }
-  }
 
   const clickPageNumber = async ({
     pageNumber,
@@ -58,10 +34,10 @@ describe("トップ画面", () => {
     pageNumber: number
     position?: PaginationPosition
   }) => {
-    await getPagination({ position })
+    await getPagination({ page, position })
       .getByText(String(pageNumber), { exact: true })
       .click()
-    await waitForCurrentPage({ pageNumber })
+    await waitForCurrentPage({ page, pageNumber })
   }
 
   const readScrollTop = async () => await page.evaluate("window.scrollY")
@@ -72,7 +48,7 @@ describe("トップ画面", () => {
 
   it("ページのタイトルにアプリ名を設定する", async () => {
     // Act
-    await openPage({ path: "/" })
+    page = await openPage({ path: "/" })
 
     // Assert
     expect(await page.title()).toBe("blue-thunder")
@@ -80,7 +56,7 @@ describe("トップ画面", () => {
 
   it("ページの言語を日本語に設定する", async () => {
     // Act
-    await openPage({ path: "/" })
+    page = await openPage({ path: "/" })
 
     // Assert
     expect(await page.locator("html").getAttribute("lang")).toBe("ja")
@@ -94,10 +70,10 @@ describe("トップ画面", () => {
     })
 
     // Act
-    await openPage({ path: "/" })
+    page = await openPage({ path: "/" })
 
     // Assert
-    expect(await listTitles()).toEqual(buildTitles({ from: 1, to: 20 }))
+    expect(await listTitles({ page })).toEqual(buildTitles({ from: 1, to: 20 }))
   })
 
   it("投稿日時がない記事を最後に表示する", async () => {
@@ -112,10 +88,10 @@ describe("トップ画面", () => {
     })
 
     // Act
-    await openPage({ path: "/" })
+    page = await openPage({ path: "/" })
 
     // Assert
-    expect(await listTitles()).toEqual(["新しい", "古い", "日時なし"])
+    expect(await listTitles({ page })).toEqual(["新しい", "古い", "日時なし"])
   })
 
   it("全ページを通じて、各記事を正確に 1 回ずつ表示する", async () => {
@@ -128,12 +104,12 @@ describe("トップ画面", () => {
 
     // Act
     const titles: string[] = []
-    await openPage({ path: "/" })
-    titles.push(...(await listTitles()))
+    page = await openPage({ path: "/" })
+    titles.push(...(await listTitles({ page })))
     await clickPageNumber({ pageNumber: 2 })
-    titles.push(...(await listTitles()))
+    titles.push(...(await listTitles({ page })))
     await clickPageNumber({ pageNumber: 3 })
-    titles.push(...(await listTitles()))
+    titles.push(...(await listTitles({ page })))
 
     // Assert
     expect(titles.toSorted()).toEqual(
@@ -160,7 +136,7 @@ describe("トップ画面", () => {
     })
 
     // Act
-    await openPage({ path: "/" })
+    page = await openPage({ path: "/" })
 
     // Assert
     const items = page.getByRole("listitem")
@@ -171,7 +147,7 @@ describe("トップ画面", () => {
     expect(await items.nth(1).getByText("Zenn", { exact: true }).count()).toBe(
       1,
     )
-    expect(await listTitles()).toEqual(["Qiita の記事", "Zenn の記事"])
+    expect(await listTitles({ page })).toEqual(["Qiita の記事", "Zenn の記事"])
   })
 
   it("著者と投稿日時がある記事は、両方を表示する", async () => {
@@ -179,7 +155,7 @@ describe("トップ画面", () => {
     await insertArticles({ db, seeds: [{ title: "記事 1", author: "bob" }] })
 
     // Act
-    await openPage({ path: "/" })
+    page = await openPage({ path: "/" })
 
     // Assert
     const item = page.getByRole("listitem")
@@ -192,7 +168,7 @@ describe("トップ画面", () => {
     await insertArticles({ db, seeds: [{ title: "記事 1", author: null }] })
 
     // Act
-    await openPage({ path: "/" })
+    page = await openPage({ path: "/" })
 
     // Assert
     const item = page.getByRole("listitem")
@@ -208,7 +184,7 @@ describe("トップ画面", () => {
     })
 
     // Act
-    await openPage({ path: "/" })
+    page = await openPage({ path: "/" })
 
     // Assert
     expect(await listItemTexts()).toEqual(["Qiita", "alice", "記事 1"])
@@ -216,7 +192,7 @@ describe("トップ画面", () => {
 
   it("記事がなければ、その旨を表示し、ページ番号を表示しない", async () => {
     // Act
-    await openPage({ path: "/" })
+    page = await openPage({ path: "/" })
 
     // Assert
     expect(await page.getByText("記事がありません").isVisible()).toBe(true)
@@ -226,7 +202,7 @@ describe("トップ画面", () => {
   it("タイトルを選択すると、記事の URL を別のタブで開く", async () => {
     // Arrange
     await insertArticles({ db, seeds: [{ title: "記事 1" }] })
-    await openPage({ path: "/" })
+    page = await openPage({ path: "/" })
 
     // Act
     const [popup] = await Promise.all([
@@ -247,26 +223,26 @@ describe("トップ画面", () => {
     it("ページ番号が 2 桁の場合に、横方向にスクロールせずに表示する", async () => {
       // Arrange
       await insertArticles({ db, seeds: buildDatedSeeds({ count: 500 }) })
-      await openPage({ path: "/?page=13" })
+      page = await openPage({ path: "/?page=13" })
 
       // Act
       await page.setViewportSize({ width: 320, height: 568 })
 
       // Assert
-      await waitForCurrentPage({ pageNumber: 13 })
+      await waitForCurrentPage({ page, pageNumber: 13 })
       expect(await readPageWidth()).toBe(320)
     })
 
     it("ページ番号が 3 桁の場合に、横方向にスクロールせずに表示する", async () => {
       // Arrange
       await insertArticles({ db, seeds: buildDatedSeeds({ count: 2500 }) })
-      await openPage({ path: "/?page=113" })
+      page = await openPage({ path: "/?page=113" })
 
       // Act
       await page.setViewportSize({ width: 320, height: 568 })
 
       // Assert
-      await waitForCurrentPage({ pageNumber: 113 })
+      await waitForCurrentPage({ page, pageNumber: 113 })
       expect(await readPageWidth()).toBe(320)
     })
   })
@@ -278,48 +254,52 @@ describe("トップ画面", () => {
 
     it("一覧の上と下にページ番号を表示し、同じページ番号を選択した状態にする", async () => {
       // Act
-      await openPage({ path: "/?page=2" })
+      page = await openPage({ path: "/?page=2" })
 
       // Assert
-      await waitForCurrentPage({ pageNumber: 2 })
-      const top = await getPagination({ position: "上" }).boundingBox()
+      await waitForCurrentPage({ page, pageNumber: 2 })
+      const top = await getPagination({ page, position: "上" }).boundingBox()
       const list = await page
         .getByRole("list")
         .filter({ has: page.getByRole("listitem") })
         .boundingBox()
-      const bottom = await getPagination({ position: "下" }).boundingBox()
+      const bottom = await getPagination({ page, position: "下" }).boundingBox()
       expect(top!.y + top!.height).toBeLessThanOrEqual(list!.y)
       expect(list!.y + list!.height).toBeLessThanOrEqual(bottom!.y)
     })
 
     it("上のページ番号を選択すると、そのページの記事を表示し、URL にページ番号を含める", async () => {
       // Arrange
-      await openPage({ path: "/" })
+      page = await openPage({ path: "/" })
 
       // Act
       await clickPageNumber({ pageNumber: 2, position: "上" })
 
       // Assert
-      expect(await listTitles()).toEqual(buildTitles({ from: 21, to: 40 }))
+      expect(await listTitles({ page })).toEqual(
+        buildTitles({ from: 21, to: 40 }),
+      )
       expect(new URL(page.url()).searchParams.get("page")).toBe("2")
     })
 
     it("下のページ番号を選択すると、そのページの記事を表示し、URL にページ番号を含める", async () => {
       // Arrange
-      await openPage({ path: "/" })
+      page = await openPage({ path: "/" })
 
       // Act
       await clickPageNumber({ pageNumber: 2, position: "下" })
 
       // Assert
-      expect(await listTitles()).toEqual(buildTitles({ from: 21, to: 40 }))
+      expect(await listTitles({ page })).toEqual(
+        buildTitles({ from: 21, to: 40 }),
+      )
       expect(new URL(page.url()).searchParams.get("page")).toBe("2")
     })
 
     it("上のページ番号を選択すると、画面の先頭に移動する", async () => {
       // Arrange: 上のページ番号が画面に表示される範囲で、先頭以外の位置までスクロールする
-      await openPage({ path: "/" })
-      await getPagination({ position: "上" }).evaluate((element) => {
+      page = await openPage({ path: "/" })
+      await getPagination({ page, position: "上" }).evaluate((element) => {
         element.scrollIntoView({ block: "start" })
       })
       expect(await readScrollTop()).toBeGreaterThan(0)
@@ -333,8 +313,8 @@ describe("トップ画面", () => {
 
     it("下のページ番号を選択すると、画面の先頭に移動する", async () => {
       // Arrange
-      await openPage({ path: "/" })
-      await getPagination({ position: "下" }).scrollIntoViewIfNeeded()
+      page = await openPage({ path: "/" })
+      await getPagination({ page, position: "下" }).scrollIntoViewIfNeeded()
       expect(await readScrollTop()).toBeGreaterThan(0)
 
       // Act
@@ -346,55 +326,65 @@ describe("トップ画面", () => {
 
     it("再読み込みすると、URL のページ番号の記事を表示する", async () => {
       // Arrange
-      await openPage({ path: "/" })
+      page = await openPage({ path: "/" })
       await clickPageNumber({ pageNumber: 2 })
 
       // Act
       await page.reload()
 
       // Assert
-      await waitForCurrentPage({ pageNumber: 2 })
-      expect(await listTitles()).toEqual(buildTitles({ from: 21, to: 40 }))
+      await waitForCurrentPage({ page, pageNumber: 2 })
+      expect(await listTitles({ page })).toEqual(
+        buildTitles({ from: 21, to: 40 }),
+      )
     })
 
     it("ブラウザの戻る操作で、ページ番号を選択する前のページを表示する", async () => {
       // Arrange
-      await openPage({ path: "/?page=3" })
+      page = await openPage({ path: "/?page=3" })
       await clickPageNumber({ pageNumber: 2 })
 
       // Act
       await page.goBack()
 
       // Assert
-      await waitForCurrentPage({ pageNumber: 3 })
-      expect(await listTitles()).toEqual(buildTitles({ from: 41, to: 45 }))
+      await waitForCurrentPage({ page, pageNumber: 3 })
+      expect(await listTitles({ page })).toEqual(
+        buildTitles({ from: 41, to: 45 }),
+      )
     })
 
     it("URL にページ番号がなければ、1 ページ目を表示する", async () => {
       // Act
-      await openPage({ path: "/" })
+      page = await openPage({ path: "/" })
 
       // Assert
-      await waitForCurrentPage({ pageNumber: 1 })
-      expect(await listTitles()).toEqual(buildTitles({ from: 1, to: 20 }))
+      await waitForCurrentPage({ page, pageNumber: 1 })
+      expect(await listTitles({ page })).toEqual(
+        buildTitles({ from: 1, to: 20 }),
+      )
     })
 
     it("URL のページ番号が数字でなければ、1 ページ目を表示する", async () => {
       // Act
-      await openPage({ path: "/?page=abc" })
+      page = await openPage({ path: "/?page=abc" })
 
       // Assert
-      await waitForCurrentPage({ pageNumber: 1 })
-      expect(await listTitles()).toEqual(buildTitles({ from: 1, to: 20 }))
+      await waitForCurrentPage({ page, pageNumber: 1 })
+      expect(await listTitles({ page })).toEqual(
+        buildTitles({ from: 1, to: 20 }),
+      )
     })
 
     it("URL のページ番号が範囲外であれば、1 ページ目を表示する", async () => {
       // Act
-      await openPage({ path: "/?page=4" })
+      page = await openPage({ path: "/?page=4" })
 
       // Assert
-      await waitForCurrentPage({ pageNumber: 1 })
-      expect(await listTitles()).toEqual(buildTitles({ from: 1, to: 20 }))
+      await waitForCurrentPage({ page, pageNumber: 1 })
+      expect(await listTitles({ page })).toEqual(
+        buildTitles({ from: 1, to: 20 }),
+      )
     })
   })
 })
