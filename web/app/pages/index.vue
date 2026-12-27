@@ -17,6 +17,17 @@
     </p>
 
     <template v-else-if="data">
+      <!-- 狭い画面では左右の余白の分も使用し、なお画面の幅を超える場合は折り返す -->
+      <UPagination
+        aria-label="ページ選択（上）"
+        class="-mx-4 mb-2 flex justify-center"
+        :items-per-page="data.pageSize"
+        :page="data.page"
+        :to="buildPageRoute"
+        :total="data.total"
+        :ui="{ list: 'flex-wrap justify-center' }"
+      />
+
       <ul class="divide-y divide-default">
         <li
           v-for="article in data.articles"
@@ -57,11 +68,13 @@
       </ul>
 
       <UPagination
-        class="mt-6 flex justify-center"
+        aria-label="ページ選択（下）"
+        class="-mx-4 mt-6 flex justify-center"
         :items-per-page="data.pageSize"
         :page="data.page"
         :to="buildPageRoute"
         :total="data.total"
+        :ui="{ list: 'flex-wrap justify-center' }"
       />
     </template>
   </UContainer>
