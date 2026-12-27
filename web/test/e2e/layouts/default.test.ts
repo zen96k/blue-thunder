@@ -59,6 +59,84 @@ describe("共通のレイアウト", () => {
     })
   })
 
+  describe("フッター", () => {
+    const getFooter = () => page.getByRole("contentinfo")
+
+    // リンクを選択し、別のタブで開いたページの URL を返す
+    const openFooterLink = async ({ name }: { name: string }) => {
+      const [popup] = await Promise.all([
+        page.waitForEvent("popup"),
+        getFooter().getByRole("link", { name, exact: true }).click(),
+      ])
+      await popup.waitForURL(/^https:/)
+      return popup.url()
+    }
+
+    // 画面の上端からフッターの下端までの距離を返す
+    const readFooterBottom = async () => {
+      const box = await getFooter().boundingBox()
+      return box!.y + box!.height
+    }
+
+    it("Qiita を選択すると、Qiita を別のタブで開く", async () => {
+      // Arrange
+      page = await openPage({ path: "/" })
+
+      // Act
+      const openedUrl = await openFooterLink({ name: "Qiita" })
+
+      // Assert
+      expect(openedUrl).toBe("https://qiita.com/")
+      expect(page.url()).toBe(url("/"))
+    })
+
+    it("Zenn を選択すると、Zenn を別のタブで開く", async () => {
+      // Arrange
+      page = await openPage({ path: "/" })
+
+      // Act
+      const openedUrl = await openFooterLink({ name: "Zenn" })
+
+      // Assert
+      expect(openedUrl).toBe("https://zenn.dev/")
+      expect(page.url()).toBe(url("/"))
+    })
+
+    it("GitHub を選択すると、このアプリのリポジトリを別のタブで開く", async () => {
+      // Arrange
+      page = await openPage({ path: "/" })
+
+      // Act
+      const openedUrl = await openFooterLink({ name: "GitHub" })
+
+      // Assert
+      expect(openedUrl).toBe("https://github.com/zen96k/blue-thunder")
+      expect(page.url()).toBe(url("/"))
+    })
+
+    it("記事がない場合に、パソコンの画面で、スクロールせずに画面の下端に表示する", async () => {
+      // Arrange
+      page = await openPage({ path: "/" })
+
+      // Act
+      await page.setViewportSize({ width: 1440, height: 900 })
+
+      // Assert
+      await expect.poll(readFooterBottom).toBe(900)
+    })
+
+    it("記事がない場合に、スマートフォンの画面で、スクロールせずに画面の下端に表示する", async () => {
+      // Arrange
+      page = await openPage({ path: "/" })
+
+      // Act
+      await page.setViewportSize({ width: 390, height: 844 })
+
+      // Assert
+      await expect.poll(readFooterBottom).toBe(844)
+    })
+  })
+
   describe("テーマの切り替え", () => {
     const readTheme = async (): Promise<ColorScheme> =>
       (await page.locator("html.dark").count()) === 1 ? "dark" : "light"
