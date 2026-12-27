@@ -9,6 +9,7 @@ import {
 import { setupApp } from "../support/setup-app.ts"
 
 type Page = Awaited<ReturnType<typeof createPage>>
+type PaginationPosition = "上" | "下"
 
 const { db } = await setupApp({ browser: true })
 
@@ -37,22 +38,33 @@ describe("トップ画面", () => {
       .split("\n")
       .filter((text) => text !== "")
 
+  const getPagination = ({ position }: { position: PaginationPosition }) =>
+    page.getByRole("navigation", { name: `ページ選択（${position}）` })
+
   // ページ番号の表示は記事の取得後に更新されるため、記事の一覧の切り替わりの待機にも使用する
   const waitForCurrentPage = async ({ pageNumber }: { pageNumber: number }) => {
-    await page
-      .getByRole("navigation")
-      .locator('[aria-current="page"]')
-      .getByText(String(pageNumber), { exact: true })
-      .waitFor()
+    for (const position of ["上", "下"] as const) {
+      await getPagination({ position })
+        .locator('[aria-current="page"]')
+        .getByText(String(pageNumber), { exact: true })
+        .waitFor()
+    }
   }
 
-  const clickPageNumber = async ({ pageNumber }: { pageNumber: number }) => {
-    await page
-      .getByRole("navigation")
+  const clickPageNumber = async ({
+    pageNumber,
+    position = "下",
+  }: {
+    pageNumber: number
+    position?: PaginationPosition
+  }) => {
+    await getPagination({ position })
       .getByText(String(pageNumber), { exact: true })
       .click()
     await waitForCurrentPage({ pageNumber })
   }
+
+  const readScrollTop = async () => await page.evaluate("window.scrollY")
 
   afterEach(async () => {
     await page.close()
@@ -228,21 +240,108 @@ describe("トップ画面", () => {
     expect(page.url()).toBe(url("/"))
   })
 
+  describe("スマートフォンの幅", () => {
+    const readPageWidth = async () =>
+      await page.evaluate("document.documentElement.scrollWidth")
+
+    it("ページ番号が 2 桁の場合に、横方向にスクロールせずに表示する", async () => {
+      // Arrange
+      await insertArticles({ db, seeds: buildDatedSeeds({ count: 500 }) })
+      await openPage({ path: "/?page=13" })
+
+      // Act
+      await page.setViewportSize({ width: 320, height: 568 })
+
+      // Assert
+      await waitForCurrentPage({ pageNumber: 13 })
+      expect(await readPageWidth()).toBe(320)
+    })
+
+    it("ページ番号が 3 桁の場合に、横方向にスクロールせずに表示する", async () => {
+      // Arrange
+      await insertArticles({ db, seeds: buildDatedSeeds({ count: 2500 }) })
+      await openPage({ path: "/?page=113" })
+
+      // Act
+      await page.setViewportSize({ width: 320, height: 568 })
+
+      // Assert
+      await waitForCurrentPage({ pageNumber: 113 })
+      expect(await readPageWidth()).toBe(320)
+    })
+  })
+
   describe("ページの切り替え", () => {
     beforeEach(async () => {
       await insertArticles({ db, seeds: buildDatedSeeds({ count: 45 }) })
     })
 
-    it("ページ番号を選択すると、そのページの記事を表示し、URL にページ番号を含める", async () => {
+    it("一覧の上と下にページ番号を表示し、同じページ番号を選択した状態にする", async () => {
+      // Act
+      await openPage({ path: "/?page=2" })
+
+      // Assert
+      await waitForCurrentPage({ pageNumber: 2 })
+      const top = await getPagination({ position: "上" }).boundingBox()
+      const list = await page
+        .getByRole("list")
+        .filter({ has: page.getByRole("listitem") })
+        .boundingBox()
+      const bottom = await getPagination({ position: "下" }).boundingBox()
+      expect(top!.y + top!.height).toBeLessThanOrEqual(list!.y)
+      expect(list!.y + list!.height).toBeLessThanOrEqual(bottom!.y)
+    })
+
+    it("上のページ番号を選択すると、そのページの記事を表示し、URL にページ番号を含める", async () => {
       // Arrange
       await openPage({ path: "/" })
 
       // Act
-      await clickPageNumber({ pageNumber: 2 })
+      await clickPageNumber({ pageNumber: 2, position: "上" })
 
       // Assert
       expect(await listTitles()).toEqual(buildTitles({ from: 21, to: 40 }))
       expect(new URL(page.url()).searchParams.get("page")).toBe("2")
+    })
+
+    it("下のページ番号を選択すると、そのページの記事を表示し、URL にページ番号を含める", async () => {
+      // Arrange
+      await openPage({ path: "/" })
+
+      // Act
+      await clickPageNumber({ pageNumber: 2, position: "下" })
+
+      // Assert
+      expect(await listTitles()).toEqual(buildTitles({ from: 21, to: 40 }))
+      expect(new URL(page.url()).searchParams.get("page")).toBe("2")
+    })
+
+    it("上のページ番号を選択すると、画面の先頭に移動する", async () => {
+      // Arrange: 上のページ番号が画面に表示される範囲で、先頭以外の位置までスクロールする
+      await openPage({ path: "/" })
+      await getPagination({ position: "上" }).evaluate((element) => {
+        element.scrollIntoView({ block: "start" })
+      })
+      expect(await readScrollTop()).toBeGreaterThan(0)
+
+      // Act
+      await clickPageNumber({ pageNumber: 2, position: "上" })
+
+      // Assert
+      await expect.poll(readScrollTop).toBe(0)
+    })
+
+    it("下のページ番号を選択すると、画面の先頭に移動する", async () => {
+      // Arrange
+      await openPage({ path: "/" })
+      await getPagination({ position: "下" }).scrollIntoViewIfNeeded()
+      expect(await readScrollTop()).toBeGreaterThan(0)
+
+      // Act
+      await clickPageNumber({ pageNumber: 2, position: "下" })
+
+      // Assert
+      await expect.poll(readScrollTop).toBe(0)
     })
 
     it("再読み込みすると、URL のページ番号の記事を表示する", async () => {
