@@ -4,7 +4,19 @@
 
     <UAlert
       v-if="error"
+      :actions="[
+        {
+          label: '再試行',
+          color: 'neutral',
+          variant: 'outline',
+          size: 'sm',
+          loading: status === 'pending',
+          onClick: retryFetch,
+        },
+      ]"
       color="error"
+      description="時間をおいて再試行してください"
+      orientation="horizontal"
       title="記事を取得できませんでした"
       variant="subtle"
     />
@@ -84,9 +96,22 @@
   const route = useRoute()
 
   // ページ番号の検証はサーバーに委ね、URL の値をそのまま受け渡す。画面は応答のページ番号を正として表示する
-  const { data, error } = await useFetch("/api/articles", {
+  const { data, error, status, refresh } = await useFetch("/api/articles", {
     query: { page: computed(() => route.query.page) },
+    // 再試行の時機は利用者に委ねるため、既定で有効な自動の再送を無効にする
+    retry: false,
   })
+
+  // 取得に失敗しても画面は描画できるため、既定では 200 を返す。画面の外からも失敗を判別できるよう、API のステータスコードを引き継ぐ
+  const event = useRequestEvent()
+  if (event && error.value) {
+    setResponseStatus(event, error.value.status)
+  }
+
+  /** URL のページ番号の記事を再度取得する。取得に成功するまで、エラーの表示は継続する。 */
+  const retryFetch = async () => {
+    await refresh()
+  }
 
   /**
    * UPagination の各ページのリンク先として、page クエリを付与したルートを返す。

@@ -1,10 +1,12 @@
-import { url } from "@nuxt/test-utils/e2e"
+import { fetch, url } from "@nuxt/test-utils/e2e"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import {
   ARTICLE_ORIGIN,
   buildDatedSeeds,
   buildTitles,
+  hideArticlesTable,
   insertArticles,
+  restoreArticlesTable,
 } from "../support/articles-db.ts"
 import {
   getPagination,
@@ -18,7 +20,7 @@ import { setupApp } from "../support/setup-app.ts"
 
 const { db } = await setupApp({ browser: true })
 
-describe("トップ画面", () => {
+describe("ホーム画面", () => {
   let page: Page
 
   // 記事の表示項目を、画面に表示される順の文字列の配列で返す
@@ -214,6 +216,138 @@ describe("トップ画面", () => {
     // Assert
     expect(popup.url()).toBe(`${ARTICLE_ORIGIN}/articles/1`)
     expect(page.url()).toBe(url("/"))
+  })
+
+  describe("記事を取得できない場合", () => {
+    const getRetryButton = () =>
+      page.getByRole("button", { name: "再試行", exact: true })
+
+    const isErrorVisible = async () =>
+      await page.getByText("記事を取得できませんでした").isVisible()
+
+    beforeEach(async () => {
+      await insertArticles({ db, seeds: buildDatedSeeds({ count: 45 }) })
+      await hideArticlesTable({ db })
+    })
+
+    afterEach(async () => {
+      await restoreArticlesTable({ db })
+    })
+
+    it("エラーの旨、再試行の案内、再試行のボタンを表示する", async () => {
+      // Act
+      page = await openPage({ path: "/" })
+
+      // Assert
+      expect(await isErrorVisible()).toBe(true)
+      expect(
+        await page.getByText("時間をおいて再試行してください").isVisible(),
+      ).toBe(true)
+      expect(await getRetryButton().isVisible()).toBe(true)
+    })
+
+    it("記事の API と同じステータスコードを返す", async () => {
+      // Arrange
+      page = await openPage({ path: "/" })
+      const apiResponse = await fetch("/api/articles")
+
+      // Act
+      const response = await page.goto(url("/"))
+
+      // Assert
+      expect(apiResponse.status).toBe(500)
+      expect(response!.status()).toBe(500)
+    })
+
+    it("取得できる状態で再試行すると、URL のページ番号の記事を表示する", async () => {
+      // Arrange
+      page = await openPage({ path: "/?page=2" })
+      await restoreArticlesTable({ db })
+
+      // Act
+      await getRetryButton().click()
+
+      // Assert
+      await waitForCurrentPage({ page, pageNumber: 2 })
+      expect(await listTitles({ page })).toEqual(
+        buildTitles({ from: 21, to: 40 }),
+      )
+      expect(await isErrorVisible()).toBe(false)
+    })
+
+    it("URL のページ番号が数字でない場合に、取得できる状態で再試行すると、1 ページ目を表示する", async () => {
+      // Arrange
+      page = await openPage({ path: "/?page=abc" })
+      await restoreArticlesTable({ db })
+
+      // Act
+      await getRetryButton().click()
+
+      // Assert
+      await waitForCurrentPage({ page, pageNumber: 1 })
+      expect(await listTitles({ page })).toEqual(
+        buildTitles({ from: 1, to: 20 }),
+      )
+    })
+
+    it("URL のページ番号が範囲外の場合に、取得できる状態で再試行すると、1 ページ目を表示する", async () => {
+      // Arrange
+      page = await openPage({ path: "/?page=4" })
+      await restoreArticlesTable({ db })
+
+      // Act
+      await getRetryButton().click()
+
+      // Assert
+      await waitForCurrentPage({ page, pageNumber: 1 })
+      expect(await listTitles({ page })).toEqual(
+        buildTitles({ from: 1, to: 20 }),
+      )
+    })
+
+    it("再試行しても取得できなければ、エラーの表示を継続する", async () => {
+      // Arrange
+      page = await openPage({ path: "/" })
+
+      // Act
+      await Promise.all([
+        page.waitForResponse((response) =>
+          response.url().startsWith(url("/api/articles")),
+        ),
+        getRetryButton().click(),
+      ])
+
+      // Assert: 取得中はボタンが無効になるため、有効に戻るまで待機する
+      await page
+        .getByRole("button", { name: "再試行", exact: true, disabled: false })
+        .waitFor()
+      expect(await isErrorVisible()).toBe(true)
+    })
+
+    it("再試行しても取得できない場合に、自動で再送しない", async () => {
+      // Arrange
+      page = await openPage({ path: "/" })
+      const requestUrls: string[] = []
+      page.on("request", (request) => {
+        if (request.url().startsWith(url("/api/articles"))) {
+          requestUrls.push(request.url())
+        }
+      })
+
+      // Act
+      await Promise.all([
+        page.waitForResponse((response) =>
+          response.url().startsWith(url("/api/articles")),
+        ),
+        getRetryButton().click(),
+      ])
+
+      // Assert: 再送する場合は完了するまでボタンが無効のままのため、有効に戻るまで待機してから数える
+      await page
+        .getByRole("button", { name: "再試行", exact: true, disabled: false })
+        .waitFor()
+      expect(requestUrls).toHaveLength(1)
+    })
   })
 
   describe("スマートフォンの幅", () => {

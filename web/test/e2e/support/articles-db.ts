@@ -1,3 +1,4 @@
+import { sql } from "drizzle-orm"
 import { migrate } from "drizzle-orm/libsql/migrator"
 import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
@@ -40,6 +41,21 @@ export const createArticlesDb = async () => {
 
 export const deleteArticles = async ({ db }: { db: Db }) => {
   await db.delete(articles)
+}
+
+// 記事の取得を失敗させるため、記事のテーブルの名前を変更する。restoreArticlesTable で元に戻す
+export const hideArticlesTable = async ({ db }: { db: Db }) => {
+  await db.run(sql`ALTER TABLE articles RENAME TO hidden_articles`)
+}
+
+// テストの途中で元に戻した場合にも後処理として呼び出せるよう、名前を変更していなければ何もしない
+export const restoreArticlesTable = async ({ db }: { db: Db }) => {
+  const hiddenTables = await db.all(
+    sql`SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'hidden_articles'`,
+  )
+  if (hiddenTables.length > 0) {
+    await db.run(sql`ALTER TABLE hidden_articles RENAME TO articles`)
+  }
 }
 
 export const insertArticles = async ({
