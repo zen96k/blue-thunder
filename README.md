@@ -98,7 +98,7 @@ OAuth で認証します。開発コンテナ内で Claude Code を開き、`.mc
 ### テスト
 
 - 単体テスト（`test/unit/`）は、サーバー側の処理を個別に確認します。
-- e2e テスト（`test/e2e/`）は、アプリをビルドして起動し、トップ画面をブラウザ（Chromium）で、記事の API を HTTP のリクエストで確認します。DB にはテスト専用の一時的な SQLite を使用し、`web/.env` や環境変数で指定した DB には接続しません。
+- e2e テスト（`test/e2e/`）は、アプリをビルドして起動し、ホーム画面とエラー画面をブラウザ（Chromium）で、記事の API を HTTP のリクエストで確認します。DB にはテスト専用の一時的な SQLite を使用し、`web/.env` や環境変数で指定した DB には接続しません。
 - Chromium が存在せず e2e テストが失敗する場合は、`npx playwright-core install --with-deps chromium` を実行してください。
 
 ## 本番環境
