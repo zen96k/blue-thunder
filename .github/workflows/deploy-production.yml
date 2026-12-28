@@ -4,6 +4,14 @@ name: deploy-production
 on:
   push:
     branches: [main]
+    # アプリに影響しない変更（README など）では起動しない。
+    # deploy ジョブ冒頭の確認の対象と一致させる（一致しない場合、アプリの変更が反映されないことや、古いコミットで上書きされることがある）
+    paths:
+      - web/**
+      - .github/workflows/deploy-production.yml
+      - .github/workflows/migrate-database.yml
+  # 失敗後に README などのみを push しても再実行されないため、手動でもデプロイできるようにする
+  workflow_dispatch:
 
 # 実行中のデプロイは取り消さない（マイグレーションやデプロイを途中で中断すると、不完全な状態が残るため）。
 # 待機の上限を 100 件とし、最新のコミットの実行が後続の実行（古い実行の再実行を含む）によって取り消されることを防ぐ（上限に達した場合は、後続の実行が取り消される）。
@@ -18,6 +26,8 @@ permissions:
 
 jobs:
   check:
+    # 手動実行ではブランチを選択できるため、main に限定する（後続のジョブも実行されない）
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     defaults:
@@ -64,12 +74,15 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      # 古いコミットの実行（待機中だった実行や古い実行の再実行）による、新しいコミットのデプロイの上書きを防ぐため
-      - name: main の最新コミットとの一致を確認
+      # 古いコミットの実行（待機中だった実行や古い実行の再実行）による、新しいコミットのデプロイの上書きを防ぐため。
+      # コミットの一致を条件としないのは、README などのみの push では後続の実行が起動せず、中止するとアプリの変更が反映されないため
+      - name: main の最新コミットとの差分を確認
         run: |
-          latest="$(git ls-remote origin refs/heads/main | cut -f1)"
-          if [ "$latest" != "$GITHUB_SHA" ]; then
-            echo "main の最新コミット（$latest）と一致しないため、デプロイを中止する"
+          git fetch --depth=1 origin main
+          changed="$(git diff --name-only "$GITHUB_SHA" FETCH_HEAD -- web .github/workflows/deploy-production.yml .github/workflows/migrate-database.yml)"
+          if [ -n "$changed" ]; then
+            echo "main の最新コミット（$(git rev-parse FETCH_HEAD)）との間に次の差分があるため、デプロイを中止する"
+            echo "$changed"
             exit 1
           fi
 
