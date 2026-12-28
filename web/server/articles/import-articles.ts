@@ -15,7 +15,7 @@ const FETCH_TIMEOUT_MS = 30_000
 /** クエリの1項目（`key=value`）のキーをデコードし、utm_ で始まる計測用のパラメーターかを判定する。 */
 const isTrackingParam = ({ param }: { param: string }) => {
   // %75tm_source のようにエンコードされたキーも漏れなく検出するよう、デコード後に判定する
-  const key = (param.split("=")[0] ?? "").replaceAll("+", " ")
+  const key = param.replace(/=.*/, "").replaceAll("+", " ")
   try {
     return decodeURIComponent(key).startsWith("utm_")
   } catch {
