@@ -113,7 +113,7 @@ OAuth で認証します。開発コンテナ内で Claude Code を開き、`.mc
 
 ### デプロイ
 
-main への push で、GitHub Actions（`.github/workflows/deploy-production.yml`）が次の処理を順に実行します。前の処理が失敗した場合、以降の処理は実行されません。
+`web/`、またはデプロイ・マイグレーションのワークフローの変更を main に push すると、GitHub Actions（`.github/workflows/deploy-production.yml`）が次の処理を順に実行します。前の処理が失敗した場合、以降の処理は実行されません。
 
 1. 検査（単体テスト・e2e テスト・単体テストの網羅率・ESLint・型チェック）
 2. 本番の DB へのマイグレーション（下記のワークフローを呼び出す）
@@ -121,11 +121,13 @@ main への push で、GitHub Actions（`.github/workflows/deploy-production.yml
 
 - リポジトリの Secrets に、上の 2 つの環境変数と、`VERCEL_TOKEN`・`VERCEL_ORG_ID`・`VERCEL_PROJECT_ID` を登録してください。
 - Vercel の Git 連携によるデプロイは、`web/vercel.json` で無効にしています。
-- デプロイのワークフローは同時に実行されません。また、デプロイのジョブの冒頭で main の最新コミットと一致するかを確認し、一致しない場合はデプロイを中止します。
+- README や開発コンテナなどのみの変更では実行されません。デプロイに失敗した後も、これらのみの push では再度デプロイされないため、手動で実行してください。
+- 手動（Actions の画面・GitHub CLI・API）でも実行できます。手動で実行する場合は main ブランチを選択してください（他のブランチを選択するとジョブはスキップされます）。
+- デプロイのワークフローは同時に実行されません。また、デプロイのジョブの冒頭で main の最新コミットと比較し、`web/`、またはデプロイ・マイグレーションのワークフローに差分がある場合は、デプロイを中止します。
 
 ### マイグレーション
 
-本番の DB へのマイグレーションは、GitHub Actions（`.github/workflows/migrate-database.yml`）で `npx drizzle-kit migrate` を実行して適用します。main への push 時はデプロイから呼び出されて自動で適用されるほか、手動（Actions の画面・GitHub CLI・API）でも実行できます。手動で実行する場合は main ブランチを選択してください（他のブランチを選択するとジョブはスキップされます）。
+本番の DB へのマイグレーションは、GitHub Actions（`.github/workflows/migrate-database.yml`）で `npx drizzle-kit migrate` を実行して適用します。デプロイのワークフローから呼び出されて自動で適用されるほか、手動（Actions の画面・GitHub CLI・API）でも実行できます。手動で実行する場合は main ブランチを選択してください（他のブランチを選択するとジョブはスキップされます）。
 
 - リポジトリの Secrets に、上の 2 つの環境変数を登録してください（記事の定期取得と同じものです）。
 - 本番の DB を新規作成した場合は、記事の定期取得が始まる前に、デプロイまたは手動実行でマイグレーションを適用してください。テーブルや取得先のデータが存在しないと、記事の取得が失敗します。
