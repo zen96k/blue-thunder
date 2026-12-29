@@ -90,7 +90,7 @@
 
       <UPagination
         aria-label="ページ選択（下）"
-        class="-mx-4 mt-6 flex justify-center"
+        class="-mx-4 mt-2 flex justify-center"
         :items-per-page="data.pageSize"
         :page="data.page"
         :to="buildPageRoute"
