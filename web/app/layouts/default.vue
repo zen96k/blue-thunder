@@ -46,9 +46,10 @@
     <main class="flex-1">
       <slot />
     </main>
+    <!-- 狭い画面では、UFooter の既定の余白によってフッターの上下の余白がヘッダーより広くなる。ヘッダーと統一するため、left と center の余白を 0 にする -->
     <UFooter
       class="border-t border-default"
-      :ui="{ container: 'py-4' }"
+      :ui="{ container: 'py-4', left: 'mt-0', center: 'mt-0' }"
     >
       <div class="flex flex-col items-center gap-y-1 text-sm text-muted">
         <p class="flex">
