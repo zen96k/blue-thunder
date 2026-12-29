@@ -1,19 +1,28 @@
 <template>
   <UContainer class="py-8">
-    <h1 class="mb-6 text-xl font-bold">記事一覧</h1>
+    <div class="mb-6 flex flex-wrap items-center justify-between gap-2">
+      <h1 class="text-xl font-bold">記事一覧</h1>
+      <UFieldGroup
+        v-if="data && !error"
+        aria-label="取得先"
+        role="group"
+      >
+        <!-- 選択中の判定には応答の取得先を使用し、取得中は一覧と同じく前の表示を維持する -->
+        <UButton
+          v-for="option in sourceOptions"
+          :key="option.label"
+          v-bind="getSourceButtonProps({ isSelected: option.isSelected })"
+          :aria-current="option.isSelected ? 'true' : undefined"
+          color="neutral"
+          :label="option.label"
+          :to="option.to"
+        />
+      </UFieldGroup>
+    </div>
 
     <UAlert
       v-if="error"
-      :actions="[
-        {
-          label: '再試行',
-          color: 'neutral',
-          variant: 'outline',
-          size: 'sm',
-          loading: status === 'pending',
-          onClick: retryFetch,
-        },
-      ]"
+      :actions="errorActions"
       color="error"
       description="時間をおいて再試行してください"
       orientation="horizontal"
@@ -93,7 +102,7 @@
 </template>
 
 <script setup lang="ts">
-  import type { BadgeProps } from "@nuxt/ui"
+  import type { BadgeProps, ButtonProps } from "@nuxt/ui"
 
   // 既定の文字色は、ライトでは背景とのコントラスト比が 4.5 未満のため、濃い色を指定する
   const SOURCE_BADGE_PROPS: Record<string, BadgeProps> = {
@@ -103,9 +112,12 @@
 
   const route = useRoute()
 
-  // ページ番号の検証はサーバーに委ね、URL の値をそのまま受け渡す。画面は応答のページ番号を正として表示する
+  // 取得先とページ番号の検証はサーバーに委ね、URL の値をそのまま受け渡す。画面は応答の値を正として表示する
   const { data, error, status, refresh } = await useFetch("/api/articles", {
-    query: { page: computed(() => route.query.page) },
+    query: {
+      source: computed(() => route.query.source),
+      page: computed(() => route.query.page),
+    },
     // 再試行の時機は利用者に委ねるため、既定で有効な自動の再送を無効にする
     retry: false,
   })
@@ -116,6 +128,63 @@
     setResponseStatus(event, error.value.status)
   }
 
+  /**
+   * URL に適用されなかった取得先またはページ番号の指定があれば、その指定だけを除いた URL に置き換える。
+   * 表示と URL を一致させるため、記事の取得に成功した場合に限り、応答の値と比較して判定する。
+   */
+  const removeInvalidQuery = async () => {
+    if (status.value !== "success" || !data.value) {
+      return
+    }
+    const { source, page, ...validQuery } = route.query
+    // 値のない指定（?source）は null になる。応答の「絞り込みなし」の null と一致させないよう、文字列に限定する
+    const isSourceValid =
+      typeof source === "string" && source === data.value.source
+    // 02 のような表記は API でも有効なため、整数に変換して比較する
+    const isPageValid =
+      typeof page === "string" &&
+      /^\d+$/.test(page) &&
+      Number(page) === data.value.page
+    if (
+      (source === undefined || isSourceValid) &&
+      (page === undefined || isPageValid)
+    ) {
+      return
+    }
+    if (isSourceValid) {
+      validQuery.source = source
+    }
+    if (isPageValid) {
+      validQuery.page = page
+    }
+    await navigateTo({ query: validQuery, hash: route.hash }, { replace: true })
+  }
+
+  await removeInvalidQuery()
+  // 再試行など、ブラウザでの取得にも適用する。データは取得中も前の内容を保持するため、データではなく取得の状態を監視する
+  watch(status, removeInvalidQuery)
+
+  const sourceOptions = computed(() =>
+    [{ slug: null, name: "全て" }, ...(data.value?.sources ?? [])].map(
+      ({ slug, name }) => ({
+        label: name,
+        to: { query: slug === null ? {} : { source: slug } },
+        isSelected: slug === data.value?.source,
+      }),
+    ),
+  )
+
+  /** 取得先を選択するボタンの外観を返す。 */
+  const getSourceButtonProps = ({
+    isSelected,
+  }: {
+    isSelected: boolean
+  }): ButtonProps =>
+    // subtle の既定の背景は未選択のボタンとの差が小さいため、一段濃い灰色を指定する
+    isSelected
+      ? { variant: "subtle", class: "bg-accented" }
+      : { variant: "outline" }
+
   /** 取得先を区別するためのバッジの配色を返す。配色が未定義の取得先は灰色とする。 */
   const getSourceBadgeProps = ({
     sourceName,
@@ -123,24 +192,47 @@
     sourceName: string
   }): BadgeProps => SOURCE_BADGE_PROPS[sourceName] ?? { color: "neutral" }
 
-  /** URL のページ番号の記事を再度取得する。取得に成功するまで、エラーの表示は継続する。 */
+  /** URL の取得先とページ番号の記事を再度取得する。取得に成功するまで、エラーの表示は継続する。 */
   const retryFetch = async () => {
     await refresh()
   }
 
+  const errorActions = computed(() => {
+    const actions: ButtonProps[] = [
+      {
+        label: "再試行",
+        color: "neutral",
+        variant: "outline",
+        size: "sm",
+        loading: status.value === "pending",
+        onClick: retryFetch,
+      },
+    ]
+    // 指定がない URL では移動先が現在の URL と同じになり、再試行と区別できないため表示しない
+    if (route.query.source !== undefined || route.query.page !== undefined) {
+      actions.unshift({
+        label: "ホームに戻る",
+        color: "neutral",
+        variant: "outline",
+        size: "sm",
+        to: "/",
+      })
+    }
+    return actions
+  })
+
   /**
-   * UPagination の各ページのリンク先として、page クエリを付与したルートを返す。
+   * UPagination の各ページのリンク先として、選択中の取得先を維持し、page クエリを付与したルートを返す。
    *
    * ページの切り替えを URL の遷移として実装し、再読み込みやブラウザの戻る操作で同一のページに復帰できるようにする。
    * UPagination が page を引数として呼び出すため、オブジェクトでは受け取らない。
    */
-  const buildPageRoute = (page: number) => ({ query: { page } })
+  const buildPageRoute = (page: number) => ({
+    query: { source: data.value?.source ?? undefined, page },
+  })
 
   // Nuxt の既定ではクエリのみの遷移でスクロール位置が保持され、一覧の下部のページ番号を選択すると新しいページの末尾が表示される。新しい記事の取得後に先頭までスクロールする
-  watch(
-    () => data.value?.page,
-    () => {
-      window.scrollTo({ top: 0 })
-    },
-  )
+  watch([() => data.value?.source, () => data.value?.page], () => {
+    window.scrollTo({ top: 0 })
+  })
 </script>
