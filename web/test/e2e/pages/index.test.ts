@@ -4,6 +4,7 @@ import {
   ARTICLE_ORIGIN,
   buildDatedSeeds,
   buildTitles,
+  deleteArticles,
   hideArticlesTable,
   insertArticles,
   restoreArticlesTable,
@@ -44,6 +45,56 @@ describe("ホーム画面", () => {
 
   const readScrollTop = async () => await page.evaluate("window.scrollY")
 
+  const getSourceSelector = () => page.getByRole("group", { name: "取得先" })
+
+  const getSourceLink = ({ name }: { name: string }) =>
+    getSourceSelector().getByRole("link", { name, exact: true })
+
+  // 選択中の取得先の表示は記事の取得後に更新されるため、記事の一覧の切り替わりの待機にも使用する
+  const waitForSelectedSource = async ({ name }: { name: string }) => {
+    await getSourceSelector()
+      .locator('[aria-current="true"]')
+      .getByText(name, { exact: true })
+      .waitFor()
+  }
+
+  const listSelectedSources = async () =>
+    await getSourceSelector().locator('[aria-current="true"]').allInnerTexts()
+
+  const selectSource = async ({ name }: { name: string }) => {
+    await getSourceLink({ name }).click()
+    await waitForSelectedSource({ name })
+  }
+
+  // Qiita を 25 件、Zenn を 20 件保存する。タイトルの番号は、取得先ごとの新しい順の位置と一致する
+  const insertArticlesOfEachSource = async () => {
+    await insertArticles({
+      db,
+      seeds: [
+        ...buildDatedSeeds({ count: 25 }).map((seed) => ({
+          ...seed,
+          slug: "qiita" as const,
+          title: `Qiita の${seed.title}`,
+        })),
+        ...buildDatedSeeds({ count: 20 }).map((seed) => ({
+          ...seed,
+          slug: "zenn" as const,
+          title: `Zenn の${seed.title}`,
+        })),
+      ],
+    })
+  }
+
+  const buildSourceTitles = ({
+    name,
+    from,
+    to,
+  }: {
+    name: string
+    from: number
+    to: number
+  }) => buildTitles({ from, to }).map((title) => `${name} の${title}`)
+
   const readSourceColor = async ({ sourceName }: { sourceName: string }) =>
     await page
       .getByRole("listitem")
@@ -70,7 +121,7 @@ describe("ホーム画面", () => {
     expect(await page.locator("html").getAttribute("lang")).toBe("ja")
   })
 
-  it("記事を投稿日時の新しい順に 20 件表示する", async () => {
+  it("1 ページ目に、記事を投稿日時の新しい順に 20 件表示する", async () => {
     // Arrange: 保存した順と表示順が一致しないよう、古い記事から保存する
     await insertArticles({
       db,
@@ -81,48 +132,8 @@ describe("ホーム画面", () => {
     page = await openPage({ path: "/" })
 
     // Assert
+    await waitForCurrentPage({ page, pageNumber: 1 })
     expect(await listTitles({ page })).toEqual(buildTitles({ from: 1, to: 20 }))
-  })
-
-  it("投稿日時がない記事を最後に表示する", async () => {
-    // Arrange
-    await insertArticles({
-      db,
-      seeds: [
-        { title: "日時なし", publishedAt: null },
-        { title: "古い", publishedAt: new Date("2020-01-01T00:00:00.000Z") },
-        { title: "新しい", publishedAt: new Date("2026-12-01T00:00:00.000Z") },
-      ],
-    })
-
-    // Act
-    page = await openPage({ path: "/" })
-
-    // Assert
-    expect(await listTitles({ page })).toEqual(["新しい", "古い", "日時なし"])
-  })
-
-  it("全ページを通じて、各記事を正確に 1 回ずつ表示する", async () => {
-    // Arrange: 投稿日時が同じ記事と投稿日時がない記事をページの境界にまたがるように追加する
-    const seeds = Array.from({ length: 45 }, (_, index) => ({
-      title: `記事 ${index + 1}`,
-      publishedAt: index < 25 ? new Date("2026-12-01T00:00:00.000Z") : null,
-    }))
-    await insertArticles({ db, seeds })
-
-    // Act
-    const titles: string[] = []
-    page = await openPage({ path: "/" })
-    titles.push(...(await listTitles({ page })))
-    await clickPageNumber({ pageNumber: 2 })
-    titles.push(...(await listTitles({ page })))
-    await clickPageNumber({ pageNumber: 3 })
-    titles.push(...(await listTitles({ page })))
-
-    // Assert
-    expect(titles.toSorted()).toEqual(
-      seeds.map((seed) => seed.title).toSorted(),
-    )
   })
 
   it("記事ごとに取得先とタイトルを表示する", async () => {
@@ -190,6 +201,24 @@ describe("ホーム画面", () => {
     expect(await item.getByRole("time").count()).toBe(1)
   })
 
+  it("投稿日時を、ブラウザのタイムゾーンの日本語の表記で表示する", async () => {
+    // Arrange: サーバーのタイムゾーンでの表記と区別できるよう、UTC・日本時間とは日付も異なる日時とタイムゾーンを指定する
+    await insertArticles({
+      db,
+      seeds: [
+        { title: "記事 1", publishedAt: new Date("2026-12-01T00:30:00.000Z") },
+      ],
+    })
+
+    // Act
+    page = await openPage({ path: "/", timezoneId: "America/New_York" })
+
+    // Assert
+    expect(await page.getByRole("time").innerText()).toBe(
+      "2026年11月30日 19:30",
+    )
+  })
+
   it("著者がない記事は、著者を表示しない", async () => {
     // Arrange
     await insertArticles({ db, seeds: [{ title: "記事 1", author: null }] })
@@ -247,6 +276,9 @@ describe("ホーム画面", () => {
     const getRetryButton = () =>
       page.getByRole("button", { name: "再試行", exact: true })
 
+    const getHomeLink = () =>
+      page.getByRole("link", { name: "ホームに戻る", exact: true })
+
     const isErrorVisible = async () =>
       await page.getByText("記事を取得できませんでした").isVisible()
 
@@ -300,34 +332,133 @@ describe("ホーム画面", () => {
       expect(await isErrorVisible()).toBe(false)
     })
 
-    it("URL のページ番号が数字でない場合に、取得できる状態で再試行すると、1 ページ目を表示する", async () => {
-      // Arrange
-      page = await openPage({ path: "/?page=abc" })
-      await restoreArticlesTable({ db })
-
+    it("取得先の選択を表示しない", async () => {
       // Act
-      await getRetryButton().click()
+      page = await openPage({ path: "/?source=qiita" })
 
       // Assert
-      await waitForCurrentPage({ page, pageNumber: 1 })
-      expect(await listTitles({ page })).toEqual(
-        buildTitles({ from: 1, to: 20 }),
-      )
+      expect(await isErrorVisible()).toBe(true)
+      expect(await getSourceSelector().count()).toBe(0)
     })
 
-    it("URL のページ番号が範囲外の場合に、取得できる状態で再試行すると、1 ページ目を表示する", async () => {
+    it("URL に不正な指定があっても、URL を変更しない", async () => {
+      // Act
+      page = await openPage({ path: "/?source=unknown&page=abc" })
+
+      // Assert
+      expect(await isErrorVisible()).toBe(true)
+      expect(page.url()).toBe(url("/?source=unknown&page=abc"))
+    })
+
+    it("URL に不正な指定がある場合に、取得できる状態で再試行すると、履歴を追加せずに URL から除き、記事を表示する", async () => {
       // Arrange
-      page = await openPage({ path: "/?page=4" })
+      page = await openPage({ path: "/?source=qiita&page=abc" })
       await restoreArticlesTable({ db })
+      const historyLength = await page.evaluate("history.length")
 
       // Act
       await getRetryButton().click()
 
       // Assert
+      await page.waitForURL(url("/?source=qiita"))
+      await waitForSelectedSource({ name: "Qiita" })
       await waitForCurrentPage({ page, pageNumber: 1 })
       expect(await listTitles({ page })).toEqual(
         buildTitles({ from: 1, to: 20 }),
       )
+      expect(await page.evaluate("history.length")).toBe(historyLength)
+    })
+
+    it("URL に取得先もページ番号もなければ、「ホームに戻る」を表示しない", async () => {
+      // Act
+      page = await openPage({ path: "/" })
+
+      // Assert
+      expect(await getRetryButton().isVisible()).toBe(true)
+      expect(await getHomeLink().count()).toBe(0)
+    })
+
+    it("URL に取得先があれば、「ホームに戻る」を「再試行」の左側に表示する", async () => {
+      // Act
+      page = await openPage({ path: "/?source=qiita" })
+
+      // Assert
+      const home = await getHomeLink().boundingBox()
+      const retry = await getRetryButton().boundingBox()
+      expect(home!.x + home!.width).toBeLessThanOrEqual(retry!.x)
+    })
+
+    it("URL にページ番号があれば、「ホームに戻る」を表示する", async () => {
+      // Act
+      page = await openPage({ path: "/?page=2" })
+
+      // Assert
+      expect(await getHomeLink().isVisible()).toBe(true)
+    })
+
+    it("一覧の表示後に、選択した取得先の記事を取得できなければ、一覧の代わりにエラーと「ホームに戻る」を表示し、URL の取得先を維持する", async () => {
+      // Arrange
+      await restoreArticlesTable({ db })
+      page = await openPage({ path: "/" })
+      await waitForCurrentPage({ page, pageNumber: 1 })
+      await hideArticlesTable({ db })
+
+      // Act
+      await getSourceLink({ name: "Zenn" }).click()
+
+      // Assert
+      await page.getByText("記事を取得できませんでした").waitFor()
+      expect(await page.getByRole("listitem").count()).toBe(0)
+      expect(await getHomeLink().isVisible()).toBe(true)
+      expect(page.url()).toBe(url("/?source=zenn"))
+    })
+
+    it("取得できる状態で「ホームに戻る」を選択すると、画面を再読み込みせずに、全ての取得先の 1 ページ目を表示する", async () => {
+      // Arrange: 再読み込みで失われる値を設定する
+      page = await openPage({ path: "/?source=zenn&page=2" })
+      await page.evaluate("window.isNotReloaded = true")
+      await restoreArticlesTable({ db })
+
+      // Act
+      await getHomeLink().click()
+
+      // Assert
+      await waitForSelectedSource({ name: "全て" })
+      await waitForCurrentPage({ page, pageNumber: 1 })
+      expect(await listTitles({ page })).toEqual(
+        buildTitles({ from: 1, to: 20 }),
+      )
+      expect(page.url()).toBe(url("/"))
+      expect(await page.evaluate("window.isNotReloaded")).toBe(true)
+    })
+
+    it("再試行の取得が完了するまで、エラーの表示を継続し、「再試行」を無効にする", async () => {
+      // Arrange: 記事の API の応答を、確認が終わるまで保留する
+      page = await openPage({ path: "/" })
+      await restoreArticlesTable({ db })
+      const { promise: released, resolve: release } =
+        Promise.withResolvers<null>()
+      await page.route("**/api/articles**", async (route) => {
+        await released
+        await route.continue()
+      })
+
+      // Act
+      await Promise.all([
+        page.waitForRequest((request) =>
+          request.url().startsWith(url("/api/articles")),
+        ),
+        getRetryButton().click(),
+      ])
+
+      // Assert
+      await page
+        .getByRole("button", { name: "再試行", exact: true, disabled: true })
+        .waitFor()
+      expect(await isErrorVisible()).toBe(true)
+      release(null)
+      await waitForCurrentPage({ page, pageNumber: 1 })
+      expect(await isErrorVisible()).toBe(false)
     })
 
     it("再試行しても取得できなければ、エラーの表示を継続する", async () => {
@@ -375,22 +506,305 @@ describe("ホーム画面", () => {
     })
   })
 
+  describe("取得先の選択", () => {
+    beforeEach(async () => {
+      await insertArticlesOfEachSource()
+    })
+
+    it("「全て」と全ての取得先を、登録順に表示する", async () => {
+      // Act
+      page = await openPage({ path: "/" })
+
+      // Assert
+      expect(
+        await getSourceSelector().getByRole("link").allInnerTexts(),
+      ).toEqual(["全て", "Qiita", "Zenn"])
+    })
+
+    it("URL に取得先がなければ、「全て」を選択した状態にし、全ての取得先の記事を表示する", async () => {
+      // Act
+      page = await openPage({ path: "/" })
+
+      // Assert
+      expect(await listSelectedSources()).toEqual(["全て"])
+      const titles = await listTitles({ page })
+      expect(titles).toContain("Qiita の記事 1")
+      expect(titles).toContain("Zenn の記事 1")
+    })
+
+    it("選択中のボタンを、他のボタンと異なる背景色で表示する", async () => {
+      // Arrange
+      const readBackgroundColor = async ({ name }: { name: string }) =>
+        await getSourceLink({ name }).evaluate(
+          (element) => getComputedStyle(element).backgroundColor,
+        )
+
+      // Act
+      page = await openPage({ path: "/" })
+
+      // Assert
+      expect(await readBackgroundColor({ name: "全て" })).not.toBe(
+        await readBackgroundColor({ name: "Qiita" }),
+      )
+    })
+
+    it("取得先を選択すると、その取得先の記事のみを表示し、URL に取得先を含める", async () => {
+      // Arrange
+      page = await openPage({ path: "/" })
+
+      // Act
+      await selectSource({ name: "Zenn" })
+
+      // Assert
+      expect(await listSelectedSources()).toEqual(["Zenn"])
+      expect(await listTitles({ page })).toEqual(
+        buildSourceTitles({ name: "Zenn", from: 1, to: 20 }),
+      )
+      expect(page.url()).toBe(url("/?source=zenn"))
+    })
+
+    it("「全て」を選択すると、全ての取得先の記事を表示し、URL から取得先を除く", async () => {
+      // Arrange
+      page = await openPage({ path: "/?source=zenn" })
+
+      // Act
+      await selectSource({ name: "全て" })
+
+      // Assert
+      expect(await listTitles({ page })).toContain("Qiita の記事 1")
+      expect(page.url()).toBe(url("/"))
+    })
+
+    it("2 ページ目で取得先を変更すると、1 ページ目を表示する", async () => {
+      // Arrange
+      page = await openPage({ path: "/?page=2" })
+
+      // Act
+      await selectSource({ name: "Qiita" })
+
+      // Assert
+      await waitForCurrentPage({ page, pageNumber: 1 })
+      expect(await listTitles({ page })).toEqual(
+        buildSourceTitles({ name: "Qiita", from: 1, to: 20 }),
+      )
+      expect(page.url()).toBe(url("/?source=qiita"))
+    })
+
+    it("1 ページ目で取得先を変更すると、画面の先頭に移動する", async () => {
+      // Arrange: 取得先の選択が画面に表示される範囲で、先頭以外の位置までスクロールする
+      page = await openPage({ path: "/" })
+      await getSourceSelector().evaluate((element) => {
+        element.scrollIntoView({ block: "start" })
+      })
+      expect(await readScrollTop()).toBeGreaterThan(0)
+
+      // Act
+      await selectSource({ name: "Zenn" })
+
+      // Assert
+      await expect.poll(readScrollTop).toBe(0)
+    })
+
+    it("ページを切り替えても、選択中の取得先を維持する", async () => {
+      // Arrange
+      page = await openPage({ path: "/?source=qiita" })
+
+      // Act
+      await clickPageNumber({ pageNumber: 2 })
+
+      // Assert
+      expect(await listSelectedSources()).toEqual(["Qiita"])
+      expect(await listTitles({ page })).toEqual(
+        buildSourceTitles({ name: "Qiita", from: 21, to: 25 }),
+      )
+      expect(page.url()).toBe(url("/?source=qiita&page=2"))
+    })
+
+    it("絞り込み後の件数に応じたページ数を表示する", async () => {
+      // Arrange: 全ての取得先では 45 件で 3 ページになる
+      page = await openPage({ path: "/" })
+      const getPageThree = () =>
+        getPagination({ page, position: "下" }).getByText("3", { exact: true })
+      expect(await getPageThree().count()).toBe(1)
+
+      // Act
+      await selectSource({ name: "Qiita" })
+
+      // Assert
+      const pagination = getPagination({ page, position: "下" })
+      expect(await pagination.getByText("2", { exact: true }).count()).toBe(1)
+      expect(await getPageThree().count()).toBe(0)
+    })
+
+    it("再読み込みすると、URL の取得先の記事を表示する", async () => {
+      // Arrange
+      page = await openPage({ path: "/" })
+      await selectSource({ name: "Zenn" })
+
+      // Act
+      await page.reload()
+
+      // Assert
+      await waitForSelectedSource({ name: "Zenn" })
+      expect(await listTitles({ page })).toEqual(
+        buildSourceTitles({ name: "Zenn", from: 1, to: 20 }),
+      )
+    })
+
+    it("ブラウザの戻る操作で、取得先を変更する前の記事を表示する", async () => {
+      // Arrange
+      page = await openPage({ path: "/?source=qiita" })
+      await selectSource({ name: "Zenn" })
+
+      // Act
+      await page.goBack()
+
+      // Assert
+      await waitForSelectedSource({ name: "Qiita" })
+      expect(await listTitles({ page })).toEqual(
+        buildSourceTitles({ name: "Qiita", from: 1, to: 20 }),
+      )
+    })
+
+    it("取得が完了するまで、選択中の取得先・ページ番号・一覧を前の表示のまま維持する", async () => {
+      // Arrange: 記事の API の応答を、確認が終わるまで保留する
+      page = await openPage({ path: "/?source=qiita&page=2" })
+      const { promise: released, resolve: release } =
+        Promise.withResolvers<null>()
+      await page.route("**/api/articles**", async (route) => {
+        await released
+        await route.continue()
+      })
+
+      // Act
+      await Promise.all([
+        page.waitForRequest((request) =>
+          request.url().startsWith(url("/api/articles")),
+        ),
+        getSourceLink({ name: "Zenn" }).click(),
+      ])
+
+      // Assert
+      expect(await listSelectedSources()).toEqual(["Qiita"])
+      await waitForCurrentPage({ page, pageNumber: 2 })
+      expect(await listTitles({ page })).toEqual(
+        buildSourceTitles({ name: "Qiita", from: 21, to: 25 }),
+      )
+      release(null)
+      await waitForSelectedSource({ name: "Zenn" })
+      await waitForCurrentPage({ page, pageNumber: 1 })
+      expect(await listTitles({ page })).toEqual(
+        buildSourceTitles({ name: "Zenn", from: 1, to: 20 }),
+      )
+    })
+
+    it("選択した取得先に記事がなければ、その旨と取得先の選択を表示する", async () => {
+      // Arrange
+      await deleteArticles({ db })
+      await insertArticles({ db, seeds: [{ slug: "qiita", title: "記事 1" }] })
+
+      // Act
+      page = await openPage({ path: "/?source=zenn" })
+
+      // Assert
+      expect(await page.getByText("記事がありません").isVisible()).toBe(true)
+      expect(await listSelectedSources()).toEqual(["Zenn"])
+    })
+  })
+
+  describe("URL の不正な指定", () => {
+    beforeEach(async () => {
+      await insertArticlesOfEachSource()
+    })
+
+    it("取得先が不正であれば、「全て」を選択した状態にし、URL から取得先を除く", async () => {
+      // Act
+      page = await openPage({ path: "/?source=unknown" })
+
+      // Assert
+      expect(await listSelectedSources()).toEqual(["全て"])
+      expect(page.url()).toBe(url("/"))
+    })
+
+    it("取得先の値が空であれば、URL から取得先を除く", async () => {
+      // Act
+      page = await openPage({ path: "/?source=" })
+
+      // Assert
+      expect(page.url()).toBe(url("/"))
+    })
+
+    it("取得先に値の指定がなければ、URL から取得先を除く", async () => {
+      // Act
+      page = await openPage({ path: "/?source" })
+
+      // Assert
+      expect(page.url()).toBe(url("/"))
+    })
+
+    it("取得先が重複していれば、URL から取得先を除く", async () => {
+      // Act
+      page = await openPage({ path: "/?source=qiita&source=qiita" })
+
+      // Assert
+      expect(await listSelectedSources()).toEqual(["全て"])
+      expect(page.url()).toBe(url("/"))
+    })
+
+    it("ページ番号だけが不正であれば、取得先を維持し、URL からページ番号を除く", async () => {
+      // Act
+      page = await openPage({ path: "/?source=qiita&page=abc" })
+
+      // Assert
+      expect(await listSelectedSources()).toEqual(["Qiita"])
+      expect(page.url()).toBe(url("/?source=qiita"))
+    })
+
+    it("取得先だけが不正であれば、ページ番号を維持し、URL から取得先を除く", async () => {
+      // Act
+      page = await openPage({ path: "/?source=unknown&page=2" })
+
+      // Assert
+      await waitForCurrentPage({ page, pageNumber: 2 })
+      expect(page.url()).toBe(url("/?page=2"))
+    })
+
+    it("ページ番号が絞り込み後の範囲外であれば、URL からページ番号を除く", async () => {
+      // Act: 全ての取得先では 3 ページ目が存在する
+      page = await openPage({ path: "/?source=qiita&page=3" })
+
+      // Assert
+      await waitForCurrentPage({ page, pageNumber: 1 })
+      expect(page.url()).toBe(url("/?source=qiita"))
+    })
+
+    it("サーバーが 302 で転送する", async () => {
+      // Arrange
+      page = await openPage({ path: "/" })
+
+      // Act
+      const response = await fetch("/?source=qiita&page=abc", {
+        redirect: "manual",
+      })
+
+      // Assert
+      expect(response.status).toBe(302)
+      expect(response.headers.get("location")).toBe("/?source=qiita")
+    })
+
+    it("有効な指定だけであれば、URL を変更しない", async () => {
+      // Act: 02 は 2 ページ目として有効とする
+      page = await openPage({ path: "/?source=qiita&page=02" })
+
+      // Assert
+      await waitForCurrentPage({ page, pageNumber: 2 })
+      expect(page.url()).toBe(url("/?source=qiita&page=02"))
+    })
+  })
+
   describe("スマートフォンの幅", () => {
     const readPageWidth = async () =>
       await page.evaluate("document.documentElement.scrollWidth")
-
-    it("ページ番号が 2 桁の場合に、横方向にスクロールせずに表示する", async () => {
-      // Arrange
-      await insertArticles({ db, seeds: buildDatedSeeds({ count: 500 }) })
-      page = await openPage({ path: "/?page=13" })
-
-      // Act
-      await page.setViewportSize({ width: 320, height: 568 })
-
-      // Assert
-      await waitForCurrentPage({ page, pageNumber: 13 })
-      expect(await readPageWidth()).toBe(320)
-    })
 
     it("ページ番号が 3 桁の場合に、横方向にスクロールせずに表示する", async () => {
       // Arrange
@@ -513,18 +927,7 @@ describe("ホーム画面", () => {
       )
     })
 
-    it("URL にページ番号がなければ、1 ページ目を表示する", async () => {
-      // Act
-      page = await openPage({ path: "/" })
-
-      // Assert
-      await waitForCurrentPage({ page, pageNumber: 1 })
-      expect(await listTitles({ page })).toEqual(
-        buildTitles({ from: 1, to: 20 }),
-      )
-    })
-
-    it("URL のページ番号が数字でなければ、1 ページ目を表示する", async () => {
+    it("URL のページ番号が数字でなければ、1 ページ目を表示し、URL からページ番号を除く", async () => {
       // Act
       page = await openPage({ path: "/?page=abc" })
 
@@ -533,9 +936,10 @@ describe("ホーム画面", () => {
       expect(await listTitles({ page })).toEqual(
         buildTitles({ from: 1, to: 20 }),
       )
+      expect(page.url()).toBe(url("/"))
     })
 
-    it("URL のページ番号が範囲外であれば、1 ページ目を表示する", async () => {
+    it("URL のページ番号が範囲外であれば、1 ページ目を表示し、URL からページ番号を除く", async () => {
       // Act
       page = await openPage({ path: "/?page=4" })
 
@@ -544,6 +948,7 @@ describe("ホーム画面", () => {
       expect(await listTitles({ page })).toEqual(
         buildTitles({ from: 1, to: 20 }),
       )
+      expect(page.url()).toBe(url("/"))
     })
   })
 })

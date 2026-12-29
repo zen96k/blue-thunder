@@ -1,4 +1,4 @@
-import { desc, eq, sql } from "drizzle-orm"
+import { asc, desc, eq, sql } from "drizzle-orm"
 import type { LibSQLDatabase } from "drizzle-orm/libsql"
 import { articles } from "../database/schema/articles.ts"
 import { sources } from "../database/schema/sources.ts"
@@ -20,16 +20,26 @@ const parsePage = ({ page }: { page: unknown }) => {
 
 /**
  * 記事を公開日時の新しい順（公開日時のない記事は末尾）に 1 ページ分返す。
+ * source に取得先の slug を指定すると、その取得先の記事に限定する。登録された slug と完全に一致しない場合は限定せず、応答の source を null とする。
  * ページ番号が不正または範囲外の場合は 1 ページ目を返し、応答の page には実際に返したページ番号を格納する。
  */
 export const listArticles = async ({
   db,
+  source,
   page,
 }: {
   db: LibSQLDatabase
+  source?: unknown
   page: unknown
 }) => {
-  const total = await db.$count(articles)
+  const sourceRows = await db
+    .select({ id: sources.id, slug: sources.slug, name: sources.name })
+    .from(sources)
+    .orderBy(asc(sources.id))
+  const appliedSource = sourceRows.find((row) => row.slug === source)
+  const condition = appliedSource && eq(articles.sourceId, appliedSource.id)
+
+  const total = await db.$count(articles, condition)
   // 記事が 0 件でも 1 ページ目は存在するものとし、範囲外の判定で 1 ページ目に戻せるようにする
   const pageCount = Math.max(1, Math.ceil(total / PAGE_SIZE))
   const requestedPage = parsePage({ page })
@@ -46,6 +56,7 @@ export const listArticles = async ({
     })
     .from(articles)
     .innerJoin(sources, eq(articles.sourceId, sources.id))
+    .where(condition)
     // SQLite の降順では NULL が末尾に配置されるが、DB による差異に依存しないよう明示する。投稿日時が同一の記事の順序がページをまたいで入れ替わらないよう、最後に id で順序を固定する
     .orderBy(
       sql`${articles.publishedAt} is null`,
@@ -56,6 +67,8 @@ export const listArticles = async ({
     .offset((effectivePage - 1) * PAGE_SIZE)
 
   return {
+    source: appliedSource?.slug ?? null,
+    sources: sourceRows.map(({ slug, name }) => ({ slug, name })),
     page: effectivePage,
     pageSize: PAGE_SIZE,
     total,

@@ -1,5 +1,5 @@
 import { url } from "@nuxt/test-utils/e2e"
-import { afterEach, beforeEach, describe, expect, it } from "vitest"
+import { afterEach, describe, expect, it } from "vitest"
 import {
   buildDatedSeeds,
   buildTitles,
@@ -31,20 +31,9 @@ describe("共通のレイアウト", () => {
         .getByRole("banner")
         .getByRole("link", { name: "blue-thunder", exact: true })
 
-    beforeEach(async () => {
-      await insertArticles({ db, seeds: buildDatedSeeds({ count: 45 }) })
-    })
-
-    it("アプリ名を表示する", async () => {
-      // Act
-      page = await openPage({ path: "/" })
-
-      // Assert
-      expect(await getAppNameLink().isVisible()).toBe(true)
-    })
-
     it("2 ページ目でアプリ名を選択すると、1 ページ目の記事を表示する", async () => {
       // Arrange
+      await insertArticles({ db, seeds: buildDatedSeeds({ count: 45 }) })
       page = await openPage({ path: "/?page=2" })
 
       // Act
