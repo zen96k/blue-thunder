@@ -18,7 +18,7 @@ permissions:
   contents: read
 
 jobs:
-  fetch:
+  import-articles:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     defaults:
