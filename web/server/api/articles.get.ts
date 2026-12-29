@@ -1,7 +1,8 @@
 import { listArticles } from "../articles/list-articles.ts"
 
-/** クエリの page で指定したページの記事一覧を返す。page が未指定・不正・範囲外の場合は 1 ページ目を返す。 */
+/** クエリの source で指定した取得先の記事のうち、page で指定したページの一覧を返す。source が未指定・不正の場合は全ての取得先を対象とし、page が未指定・不正・範囲外の場合は 1 ページ目を返す。 */
 export default defineEventHandler(async (event) => {
-  // ページ番号の検証は listArticles に委ね、不正な値でもエラーにせず 1 ページ目を返す
-  return await listArticles({ db: useDb(), page: getQuery(event).page })
+  // 値の検証は listArticles に委ね、不正な値でもエラーにしない
+  const { source, page } = getQuery(event)
+  return await listArticles({ db: useDb(), source, page })
 })

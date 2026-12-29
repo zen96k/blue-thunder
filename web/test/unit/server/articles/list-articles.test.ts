@@ -289,6 +289,126 @@ describe("listArticles", () => {
     })
   })
 
+  describe("取得先による絞り込み", () => {
+    beforeEach(async () => {
+      // Qiita が 21 件、Zenn が 1 件。Zenn の記事は最も新しい
+      await insertArticles({
+        seeds: [
+          ...buildDatedSeeds({ count: 21 }),
+          {
+            slug: "zenn",
+            title: "Zenn の記事",
+            publishedAt: "2026-12-21T00:00:00.000Z",
+          },
+        ],
+      })
+    })
+
+    it("取得先を指定しなければ、全ての取得先の記事と件数を返す", async () => {
+      // Act
+      const result = await listArticles({ db, source: undefined, page: "1" })
+
+      // Assert
+      expect(result.source).toBeNull()
+      expect(result.total).toBe(22)
+      expect(result.articles[0]?.title).toBe("Zenn の記事")
+      expect(result.articles[1]?.title).toBe("記事 1")
+    })
+
+    it("取得先を指定すると、その取得先の記事と件数のみを返す", async () => {
+      // Act
+      const result = await listArticles({ db, source: "zenn", page: "1" })
+
+      // Assert
+      expect(result.source).toBe("zenn")
+      expect(result.total).toBe(1)
+      expect(result.articles.map((article) => article.title)).toEqual([
+        "Zenn の記事",
+      ])
+    })
+
+    it("絞り込んだ記事を、新しい順でページに分割する", async () => {
+      // Act
+      const result = await listArticles({ db, source: "qiita", page: "2" })
+
+      // Assert
+      expect(result.page).toBe(2)
+      expect(result.total).toBe(21)
+      expect(result.articles.map((article) => article.title)).toEqual([
+        "記事 21",
+      ])
+    })
+
+    it("絞り込み後の最後のページを超えるページ番号は、1 ページ目として扱う", async () => {
+      // Act: 絞り込まない場合は 2 ページ目が存在する
+      const result = await listArticles({ db, source: "zenn", page: "2" })
+
+      // Assert
+      expect(result.source).toBe("zenn")
+      expect(result.page).toBe(1)
+    })
+
+    it("絞り込んでも、全ての取得先を登録順に返す", async () => {
+      // Act
+      const result = await listArticles({ db, source: "zenn", page: "1" })
+
+      // Assert
+      expect(result.sources).toEqual([
+        { slug: "qiita", name: "Qiita" },
+        { slug: "zenn", name: "Zenn" },
+      ])
+    })
+
+    it("登録されていない取得先は、絞り込まない", async () => {
+      // Act
+      const result = await listArticles({ db, source: "unknown", page: "1" })
+
+      // Assert
+      expect(result.source).toBeNull()
+      expect(result.total).toBe(22)
+    })
+
+    it("大文字と小文字が異なる取得先は、絞り込まない", async () => {
+      // Act
+      const result = await listArticles({ db, source: "Qiita", page: "1" })
+
+      // Assert
+      expect(result.source).toBeNull()
+      expect(result.total).toBe(22)
+    })
+
+    it("空文字の取得先は、絞り込まない", async () => {
+      // Act
+      const result = await listArticles({ db, source: "", page: "1" })
+
+      // Assert
+      expect(result.source).toBeNull()
+      expect(result.total).toBe(22)
+    })
+
+    it("取得先が複数指定されたら、絞り込まない", async () => {
+      // Act: ?source=qiita&source=qiita のクエリは配列になる
+      const result = await listArticles({
+        db,
+        source: ["qiita", "qiita"],
+        page: "1",
+      })
+
+      // Assert
+      expect(result.source).toBeNull()
+      expect(result.total).toBe(22)
+    })
+
+    it("取得先が不正でも、有効なページ番号は適用する", async () => {
+      // Act
+      const result = await listArticles({ db, source: "unknown", page: "2" })
+
+      // Assert
+      expect(result.source).toBeNull()
+      expect(result.page).toBe(2)
+    })
+  })
+
   describe("返す項目", () => {
     it("記事の id・URL・タイトル・著者・投稿日時・取得先の名前を返す", async () => {
       // Arrange
@@ -333,12 +453,36 @@ describe("listArticles", () => {
   })
 
   describe("記事がないとき", () => {
-    it("件数 0・1 ページ目・空の一覧を返す", async () => {
+    it("取得先の一覧・件数 0・1 ページ目・空の一覧を返す", async () => {
       // Act
       const result = await listArticles({ db, page: "2" })
 
       // Assert
-      expect(result).toEqual({ page: 1, pageSize: 20, total: 0, articles: [] })
+      expect(result).toEqual({
+        source: null,
+        sources: [
+          { slug: "qiita", name: "Qiita" },
+          { slug: "zenn", name: "Zenn" },
+        ],
+        page: 1,
+        pageSize: 20,
+        total: 0,
+        articles: [],
+      })
+    })
+
+    it("絞り込んだ取得先に記事がなければ、取得先を適用したまま空の一覧を返す", async () => {
+      // Arrange
+      await insertArticles({ seeds: [{ slug: "qiita" }] })
+
+      // Act
+      const result = await listArticles({ db, source: "zenn", page: "1" })
+
+      // Assert
+      expect(result.source).toBe("zenn")
+      expect(result.page).toBe(1)
+      expect(result.total).toBe(0)
+      expect(result.articles).toEqual([])
     })
   })
 })

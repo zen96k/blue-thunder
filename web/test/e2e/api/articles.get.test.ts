@@ -8,6 +8,8 @@ import {
 import { setupApp } from "../support/setup-app.ts"
 
 type ArticlesResponse = {
+  source: string | null
+  sources: { slug: string; name: string }[]
   page: number
   total: number
   articles: { title: string }[]
@@ -30,5 +32,30 @@ describe("記事の API", () => {
     expect(response.articles.map((article) => article.title)).toEqual(
       buildTitles({ from: 21, to: 40 }),
     )
+  })
+
+  it("取得先を指定すると、その取得先の記事・総数と、全ての取得先を返す", async () => {
+    // Arrange
+    await insertArticles({
+      db,
+      seeds: [
+        { slug: "qiita", title: "Qiita の記事" },
+        { slug: "zenn", title: "Zenn の記事" },
+      ],
+    })
+
+    // Act
+    const response = await $fetch<ArticlesResponse>("/api/articles?source=zenn")
+
+    // Assert
+    expect(response.source).toBe("zenn")
+    expect(response.sources).toEqual([
+      { slug: "qiita", name: "Qiita" },
+      { slug: "zenn", name: "Zenn" },
+    ])
+    expect(response.total).toBe(1)
+    expect(response.articles.map((article) => article.title)).toEqual([
+      "Zenn の記事",
+    ])
   })
 })
