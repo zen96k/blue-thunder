@@ -20,10 +20,10 @@ timeout -k 2 15 "$claude_bin" -p /usage --no-session-persistence --output-format
 claude=$(jq -r '.result // empty' "$usage_json" 2>/dev/null \
   | sed -nE 's/^Current ([^:]+): ([0-9]+)% used( · [^·]+)* · resets (.+) \((.+)\)$/\1|\2|\4|\5/p' \
   | while IFS='|' read -r name pct reset tz; do
-      # 「Sep 29, 1am」を date が読み取れる「Sep 29 1:00 am」に変換し、表示されたタイムゾーンで解釈する
-      reset=$(echo "$reset" | sed -E 's/,//; s/([0-9])(am|pm)$/\1 \2/; s/ ([0-9]+) (am|pm)$/ \1:00 \2/')
+      # 「Sep 29, 1am」や「Jan 5, 2027, 1am」を date が読み取れる「Sep 29 1:00 am」「Jan 5 2027 1:00 am」に変換し、表示されたタイムゾーンで解釈する
+      reset=$(echo "$reset" | sed -E 's/,//g; s/([0-9])(am|pm)$/\1 \2/; s/ ([0-9]+) (am|pm)$/ \1:00 \2/')
       at=$(TZ=$tz date -d "$reset" +%s 2>/dev/null) || at=null
-      # 年が記載されていないため、現在から半年以上ずれていれば年をまたいだとみなす（リセットは最長でも7日後）
+      # 年が記載されない場合があるため、現在から半年以上ずれていれば年をまたいだとみなす（リセットは最長でも7日後）
       if [ "$at" != null ]; then
         if [ "$at" -lt $(($(date +%s) - 15552000)) ]; then
           at=$(TZ=$tz date -d "$reset +1 year" +%s)
