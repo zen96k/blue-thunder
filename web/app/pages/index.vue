@@ -48,7 +48,7 @@
         >
           <div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
             <UBadge
-              color="neutral"
+              v-bind="getSourceBadgeProps({ sourceName: article.sourceName })"
               :label="article.sourceName"
               variant="subtle"
             />
@@ -93,6 +93,14 @@
 </template>
 
 <script setup lang="ts">
+  import type { BadgeProps } from "@nuxt/ui"
+
+  // 既定の文字色は、ライトでは背景とのコントラスト比が 4.5 未満のため、濃い色を指定する
+  const SOURCE_BADGE_PROPS: Record<string, BadgeProps> = {
+    Qiita: { color: "success", class: "text-green-800 dark:text-success" },
+    Zenn: { color: "info", class: "text-blue-700 dark:text-info" },
+  }
+
   const route = useRoute()
 
   // ページ番号の検証はサーバーに委ね、URL の値をそのまま受け渡す。画面は応答のページ番号を正として表示する
@@ -107,6 +115,13 @@
   if (event && error.value) {
     setResponseStatus(event, error.value.status)
   }
+
+  /** 取得先を区別するためのバッジの配色を返す。配色が未定義の取得先は灰色とする。 */
+  const getSourceBadgeProps = ({
+    sourceName,
+  }: {
+    sourceName: string
+  }): BadgeProps => SOURCE_BADGE_PROPS[sourceName] ?? { color: "neutral" }
 
   /** URL のページ番号の記事を再度取得する。取得に成功するまで、エラーの表示は継続する。 */
   const retryFetch = async () => {

@@ -44,6 +44,12 @@ describe("ホーム画面", () => {
 
   const readScrollTop = async () => await page.evaluate("window.scrollY")
 
+  const readSourceColor = async ({ sourceName }: { sourceName: string }) =>
+    await page
+      .getByRole("listitem")
+      .getByText(sourceName, { exact: true })
+      .evaluate((element) => getComputedStyle(element).color)
+
   afterEach(async () => {
     await page.close()
   })
@@ -150,6 +156,25 @@ describe("ホーム画面", () => {
       1,
     )
     expect(await listTitles({ page })).toEqual(["Qiita の記事", "Zenn の記事"])
+  })
+
+  it("取得先ごとに異なる色で表示する", async () => {
+    // Arrange
+    await insertArticles({
+      db,
+      seeds: [
+        { slug: "qiita", title: "記事 1" },
+        { slug: "zenn", title: "記事 2" },
+      ],
+    })
+
+    // Act
+    page = await openPage({ path: "/" })
+
+    // Assert
+    const qiitaColor = await readSourceColor({ sourceName: "Qiita" })
+    const zennColor = await readSourceColor({ sourceName: "Zenn" })
+    expect(qiitaColor).not.toBe(zennColor)
   })
 
   it("著者と投稿日時がある記事は、両方を表示する", async () => {
