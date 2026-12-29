@@ -15,7 +15,7 @@ permissions:
   contents: read
 
 jobs:
-  migrate:
+  migrate-database:
     # 手動実行ではブランチを選択できるため、main に取り込まれる前のマイグレーションを本番に適用しないよう、main に限定する。
     # デプロイから呼び出された場合も、github.ref は呼び出し元（main への push）の値となる
     if: github.ref == 'refs/heads/main'
