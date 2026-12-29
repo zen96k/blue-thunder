@@ -102,6 +102,13 @@ OAuth で認証します。開発コンテナ内で Claude Code を開き、`.mc
 - 単体テストの網羅率は、原則として 100% を目標とします。100% を下回ると `npm test` は失敗します。e2e テストで確認する処理や、処理を含まない宣言は、`vitest.config.ts` で計測の対象から除外します。
 - Chromium が存在せず e2e テストが失敗する場合は、`npx playwright-core install --with-deps chromium` を実行してください。
 
+## PR の検査
+
+main への PR を作成または更新すると、GitHub Actions（`.github/workflows/check-code.yml`）が、単体テスト・e2e テスト・単体テストの網羅率・ESLint・型チェックを実行します。
+
+- 検査に成功していない PR は、main にマージできません。
+- 同じ PR に続けて push した場合、古いコミットの検査は中止されます。
+
 ## 本番環境
 
 本番環境には Vercel、本番の DB には Turso を使用します。URL は https://blue-thunder.zen96k.vercel.app/ です。DB の接続先は `.env` を使用せず、環境変数で指定します（Vercel ではプロジェクトの環境変数〔Production〕、GitHub Actions ではリポジトリの Secrets に登録します）。
@@ -115,7 +122,7 @@ OAuth で認証します。開発コンテナ内で Claude Code を開き、`.mc
 
 `web/`、またはデプロイ・マイグレーションのワークフローの変更を main に push すると、GitHub Actions（`.github/workflows/deploy-production.yml`）が次の処理を順に実行します。前の処理が失敗した場合、以降の処理は実行されません。
 
-1. 検査（単体テスト・e2e テスト・単体テストの網羅率・ESLint・型チェック）
+1. 検査（PR の検査のワークフローを呼び出す）
 2. 本番の DB へのマイグレーション（下記のワークフローを呼び出す）
 3. Vercel の本番環境へのデプロイ（Vercel CLI）
 

@@ -1,0 +1,42 @@
+name: check-code
+
+on:
+  # 検査の成功を main へのマージの条件とするため、paths で対象を限定しない（起動しない場合、検査が待機中のままとなりマージできない）
+  pull_request:
+    branches: [main]
+  # デプロイ前（deploy-production）も同一の手順で検査するため、呼び出しに対応する
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  check-code:
+    # 同じ PR の古いコミットの検査は中止する。デプロイからの呼び出しでは PR 番号が存在しないため、実行ごとに異なる run_id を使用し、中止の対象としない
+    concurrency:
+      group: check-code-${{ github.event.pull_request.number || github.run_id }}
+      cancel-in-progress: true
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - run: npm ci
+
+      # e2e テストで使用する
+      - run: npx playwright-core install --with-deps chromium
+
+      - run: npm test
+
+      - run: npm run lint
+
+      - run: npm run typecheck

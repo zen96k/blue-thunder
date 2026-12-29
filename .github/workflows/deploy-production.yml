@@ -25,37 +25,15 @@ permissions:
   contents: read
 
 jobs:
-  check:
+  # PR の検査と手順を共通化するため、check-code を呼び出す
+  check-code:
     # 手動実行ではブランチを選択できるため、main に限定する（後続のジョブも実行されない）
     if: github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    defaults:
-      run:
-        working-directory: web
-    steps:
-      - uses: actions/checkout@v7
-
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 26
-          cache: npm
-          cache-dependency-path: web/package-lock.json
-
-      - run: npm ci
-
-      # e2e テストで使用する
-      - run: npx playwright-core install --with-deps chromium
-
-      - run: npm test
-
-      - run: npm run lint
-
-      - run: npm run typecheck
+    uses: ./.github/workflows/check-code.yml
 
   # 手動のマイグレーションと手順・排他制御（production-database）を共通化するため、migrate-database を呼び出す
   migrate:
-    needs: check
+    needs: check-code
     uses: ./.github/workflows/migrate-database.yml
     # デプロイ用の VERCEL_TOKEN などを受け渡さないよう、inherit ではなく必要な Secrets のみを指定する
     secrets:
