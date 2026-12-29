@@ -70,7 +70,7 @@ describe("ホーム画面", () => {
     expect(await page.locator("html").getAttribute("lang")).toBe("ja")
   })
 
-  it("記事を投稿日時の新しい順に 20 件表示する", async () => {
+  it("1 ページ目に、記事を投稿日時の新しい順に 20 件表示する", async () => {
     // Arrange: 保存した順と表示順が一致しないよう、古い記事から保存する
     await insertArticles({
       db,
@@ -81,48 +81,8 @@ describe("ホーム画面", () => {
     page = await openPage({ path: "/" })
 
     // Assert
+    await waitForCurrentPage({ page, pageNumber: 1 })
     expect(await listTitles({ page })).toEqual(buildTitles({ from: 1, to: 20 }))
-  })
-
-  it("投稿日時がない記事を最後に表示する", async () => {
-    // Arrange
-    await insertArticles({
-      db,
-      seeds: [
-        { title: "日時なし", publishedAt: null },
-        { title: "古い", publishedAt: new Date("2020-01-01T00:00:00.000Z") },
-        { title: "新しい", publishedAt: new Date("2026-12-01T00:00:00.000Z") },
-      ],
-    })
-
-    // Act
-    page = await openPage({ path: "/" })
-
-    // Assert
-    expect(await listTitles({ page })).toEqual(["新しい", "古い", "日時なし"])
-  })
-
-  it("全ページを通じて、各記事を正確に 1 回ずつ表示する", async () => {
-    // Arrange: 投稿日時が同じ記事と投稿日時がない記事をページの境界にまたがるように追加する
-    const seeds = Array.from({ length: 45 }, (_, index) => ({
-      title: `記事 ${index + 1}`,
-      publishedAt: index < 25 ? new Date("2026-12-01T00:00:00.000Z") : null,
-    }))
-    await insertArticles({ db, seeds })
-
-    // Act
-    const titles: string[] = []
-    page = await openPage({ path: "/" })
-    titles.push(...(await listTitles({ page })))
-    await clickPageNumber({ pageNumber: 2 })
-    titles.push(...(await listTitles({ page })))
-    await clickPageNumber({ pageNumber: 3 })
-    titles.push(...(await listTitles({ page })))
-
-    // Assert
-    expect(titles.toSorted()).toEqual(
-      seeds.map((seed) => seed.title).toSorted(),
-    )
   })
 
   it("記事ごとに取得先とタイトルを表示する", async () => {
@@ -188,6 +148,24 @@ describe("ホーム画面", () => {
     const item = page.getByRole("listitem")
     expect(await item.getByText("bob", { exact: true }).count()).toBe(1)
     expect(await item.getByRole("time").count()).toBe(1)
+  })
+
+  it("投稿日時を、ブラウザのタイムゾーンの日本語の表記で表示する", async () => {
+    // Arrange: サーバーのタイムゾーンでの表記と区別できるよう、UTC・日本時間とは日付も異なる日時とタイムゾーンを指定する
+    await insertArticles({
+      db,
+      seeds: [
+        { title: "記事 1", publishedAt: new Date("2026-12-01T00:30:00.000Z") },
+      ],
+    })
+
+    // Act
+    page = await openPage({ path: "/", timezoneId: "America/New_York" })
+
+    // Assert
+    expect(await page.getByRole("time").innerText()).toBe(
+      "2026年11月30日 19:30",
+    )
   })
 
   it("著者がない記事は、著者を表示しない", async () => {
@@ -330,6 +308,35 @@ describe("ホーム画面", () => {
       )
     })
 
+    it("再試行の取得が完了するまで、エラーの表示を継続し、「再試行」を無効にする", async () => {
+      // Arrange: 記事の API の応答を、確認が終わるまで保留する
+      page = await openPage({ path: "/" })
+      await restoreArticlesTable({ db })
+      const { promise: released, resolve: release } =
+        Promise.withResolvers<null>()
+      await page.route("**/api/articles**", async (route) => {
+        await released
+        await route.continue()
+      })
+
+      // Act
+      await Promise.all([
+        page.waitForRequest((request) =>
+          request.url().startsWith(url("/api/articles")),
+        ),
+        getRetryButton().click(),
+      ])
+
+      // Assert
+      await page
+        .getByRole("button", { name: "再試行", exact: true, disabled: true })
+        .waitFor()
+      expect(await isErrorVisible()).toBe(true)
+      release(null)
+      await waitForCurrentPage({ page, pageNumber: 1 })
+      expect(await isErrorVisible()).toBe(false)
+    })
+
     it("再試行しても取得できなければ、エラーの表示を継続する", async () => {
       // Arrange
       page = await openPage({ path: "/" })
@@ -378,19 +385,6 @@ describe("ホーム画面", () => {
   describe("スマートフォンの幅", () => {
     const readPageWidth = async () =>
       await page.evaluate("document.documentElement.scrollWidth")
-
-    it("ページ番号が 2 桁の場合に、横方向にスクロールせずに表示する", async () => {
-      // Arrange
-      await insertArticles({ db, seeds: buildDatedSeeds({ count: 500 }) })
-      page = await openPage({ path: "/?page=13" })
-
-      // Act
-      await page.setViewportSize({ width: 320, height: 568 })
-
-      // Assert
-      await waitForCurrentPage({ page, pageNumber: 13 })
-      expect(await readPageWidth()).toBe(320)
-    })
 
     it("ページ番号が 3 桁の場合に、横方向にスクロールせずに表示する", async () => {
       // Arrange
@@ -510,17 +504,6 @@ describe("ホーム画面", () => {
       await waitForCurrentPage({ page, pageNumber: 3 })
       expect(await listTitles({ page })).toEqual(
         buildTitles({ from: 41, to: 45 }),
-      )
-    })
-
-    it("URL にページ番号がなければ、1 ページ目を表示する", async () => {
-      // Act
-      page = await openPage({ path: "/" })
-
-      // Assert
-      await waitForCurrentPage({ page, pageNumber: 1 })
-      expect(await listTitles({ page })).toEqual(
-        buildTitles({ from: 1, to: 20 }),
       )
     })
 

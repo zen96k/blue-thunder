@@ -36,6 +36,24 @@ describe("エラー画面", () => {
       ).toBe(true)
     })
 
+    // エラー画面は app.vue を経由せず、共通のレイアウトと言語を個別に指定しているため確認する
+    it("共通のヘッダーとフッターを表示し、テーマの選択欄を日本語で表示する", async () => {
+      // Act
+      page = await openPage({ path: "/nothing" })
+
+      // Assert
+      const header = page.getByRole("banner")
+      await header
+        .getByRole("button", { name: "テーマ システム", exact: true })
+        .waitFor()
+      expect(
+        await header
+          .getByRole("link", { name: "blue-thunder", exact: true })
+          .isVisible(),
+      ).toBe(true)
+      expect(await page.getByRole("contentinfo").isVisible()).toBe(true)
+    })
+
     it("ステータスコード 404 を返す", async () => {
       // Arrange
       page = await openPage({ path: "/" })

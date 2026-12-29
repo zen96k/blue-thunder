@@ -8,11 +8,13 @@ export type PaginationPosition = "上" | "下"
 export const openPage = async ({
   path,
   colorScheme = "light",
+  timezoneId,
 }: {
   path: string
   colorScheme?: ColorScheme
+  timezoneId?: string
 }) => {
-  const page = await createPage(undefined, { colorScheme })
+  const page = await createPage(undefined, { colorScheme, timezoneId })
   const { origin } = new URL(url("/"))
   await page.context().route(
     (requestUrl) => requestUrl.origin !== origin,

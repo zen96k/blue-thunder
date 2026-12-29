@@ -1,5 +1,5 @@
 import { $fetch } from "@nuxt/test-utils/e2e"
-import { beforeEach, describe, expect, it } from "vitest"
+import { describe, expect, it } from "vitest"
 import {
   buildDatedSeeds,
   buildTitles,
@@ -15,77 +15,20 @@ type ArticlesResponse = {
 
 const { db } = await setupApp({ browser: false })
 
+// 値の検証・並び順・ページの分割は listArticles の単体テストで確認し、ここでは URL の指定が反映されることに限定する
 describe("記事の API", () => {
-  const fetchArticles = async ({ path }: { path: string }) => {
-    const response = await $fetch<ArticlesResponse>(path)
-    return {
-      page: response.page,
-      total: response.total,
-      titles: response.articles.map((article) => article.title),
-    }
-  }
-
-  beforeEach(async () => {
-    await insertArticles({ db, seeds: buildDatedSeeds({ count: 45 }) })
-  })
-
   it("指定したページの記事 20 件と総数を返す", async () => {
+    // Arrange
+    await insertArticles({ db, seeds: buildDatedSeeds({ count: 45 }) })
+
     // Act
-    const result = await fetchArticles({ path: "/api/articles?page=2" })
+    const response = await $fetch<ArticlesResponse>("/api/articles?page=2")
 
     // Assert
-    expect(result).toEqual({
-      page: 2,
-      total: 45,
-      titles: buildTitles({ from: 21, to: 40 }),
-    })
-  })
-
-  it("最後のページでは、残りの記事と総数を返す", async () => {
-    // Act
-    const result = await fetchArticles({ path: "/api/articles?page=3" })
-
-    // Assert
-    expect(result).toEqual({
-      page: 3,
-      total: 45,
-      titles: buildTitles({ from: 41, to: 45 }),
-    })
-  })
-
-  it("ページ番号がなければ、1 ページ目を返す", async () => {
-    // Act
-    const result = await fetchArticles({ path: "/api/articles" })
-
-    // Assert
-    expect(result).toEqual({
-      page: 1,
-      total: 45,
-      titles: buildTitles({ from: 1, to: 20 }),
-    })
-  })
-
-  it("ページ番号が不正であれば、1 ページ目を返す", async () => {
-    // Act
-    const result = await fetchArticles({ path: "/api/articles?page=abc" })
-
-    // Assert
-    expect(result).toEqual({
-      page: 1,
-      total: 45,
-      titles: buildTitles({ from: 1, to: 20 }),
-    })
-  })
-
-  it("ページ番号が範囲外であれば、1 ページ目を返す", async () => {
-    // Act
-    const result = await fetchArticles({ path: "/api/articles?page=4" })
-
-    // Assert
-    expect(result).toEqual({
-      page: 1,
-      total: 45,
-      titles: buildTitles({ from: 1, to: 20 }),
-    })
+    expect(response.page).toBe(2)
+    expect(response.total).toBe(45)
+    expect(response.articles.map((article) => article.title)).toEqual(
+      buildTitles({ from: 21, to: 40 }),
+    )
   })
 })
