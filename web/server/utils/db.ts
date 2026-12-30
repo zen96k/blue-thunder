@@ -1,6 +1,6 @@
-import { createDb } from "../database/client.ts"
+import { createDb, type Db } from "../database/client.ts"
 
-let db: ReturnType<typeof createDb> | undefined
+let db: Db | undefined
 
 /**
  * runtimeConfig の設定で DB に接続し、2回目以降は同一の接続を返す。
