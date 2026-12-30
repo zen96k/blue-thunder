@@ -11,14 +11,16 @@
           aria-label="取得先"
           role="group"
         >
+          <!-- subtle の既定の背景は未選択のボタンとの差が小さいため、選択中のボタンには一段濃い灰色を指定する -->
           <UButton
             v-for="option in sourceOptions"
             :key="option.label"
-            v-bind="getSourceButtonProps({ isSelected: option.isSelected })"
             :aria-current="option.isSelected ? 'true' : undefined"
+            :class="option.isSelected ? 'bg-accented' : undefined"
             color="neutral"
             :label="option.label"
             :to="option.to"
+            :variant="option.isSelected ? 'subtle' : 'outline'"
           />
         </UFieldGroup>
         <USelect
@@ -32,13 +34,33 @@
 
     <UAlert
       v-if="error"
-      :actions="errorActions"
       color="error"
       description="時間をおいて再試行してください"
       orientation="horizontal"
       title="記事を取得できませんでした"
       variant="subtle"
-    />
+    >
+      <template #actions>
+        <!-- 指定がない URL では移動先が現在の URL と同じになり、再試行と区別できないため表示しない -->
+        <UButton
+          v-if="hasArticleQuery"
+          color="neutral"
+          label="ホームに戻る"
+          size="sm"
+          to="/"
+          variant="outline"
+        />
+        <!-- 取得に成功するまで、エラーの表示は継続する -->
+        <UButton
+          color="neutral"
+          label="再試行"
+          :loading="status === 'pending'"
+          size="sm"
+          variant="outline"
+          @click="refresh()"
+        />
+      </template>
+    </UAlert>
 
     <p
       v-else-if="data && data.total === 0"
@@ -60,46 +82,11 @@
       />
 
       <ul class="divide-y divide-default">
-        <!-- wrap-break-word では長い著者名が折り返されず、画面が横方向にスクロールするため、wrap-anywhere を指定する -->
-        <li
+        <ArticleListItem
           v-for="article in data.articles"
           :key="article.id"
-          class="py-4 wrap-anywhere"
-        >
-          <div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
-            <UBadge
-              v-bind="getSourceBadgeProps({ sourceName: article.sourceName })"
-              :label="article.sourceName"
-              variant="subtle"
-            />
-            <span
-              v-if="article.author"
-              class="text-muted"
-            >
-              {{ article.author }}
-            </span>
-            <!--
-              利用者のブラウザのタイムゾーンで表示する。
-              NuxtTime はハイドレーション前にブラウザ側で文字列を更新するため、SSR の HTML との不一致が発生しない
-            -->
-            <NuxtTime
-              v-if="article.publishedAt"
-              class="text-muted"
-              date-style="long"
-              :datetime="article.publishedAt"
-              locale="ja-JP"
-              time-style="short"
-            />
-          </div>
-          <ULink
-            class="mt-1 block text-lg font-semibold text-highlighted hover:underline"
-            rel="noopener noreferrer"
-            target="_blank"
-            :to="article.url"
-          >
-            {{ article.title }}
-          </ULink>
-        </li>
+          :article="article"
+        />
       </ul>
 
       <UPagination
@@ -116,14 +103,6 @@
 </template>
 
 <script setup lang="ts">
-  import type { BadgeProps, ButtonProps } from "@nuxt/ui"
-
-  // 既定の文字色は、ライトでは背景とのコントラスト比が 4.5 未満のため、濃い色を指定する
-  const SOURCE_BADGE_PROPS: Record<string, BadgeProps> = {
-    Qiita: { color: "success", class: "text-green-800 dark:text-success" },
-    Zenn: { color: "info", class: "text-blue-700 dark:text-info" },
-  }
-
   const PAGE_SIZE_ITEMS = PAGE_SIZES.map((pageSize) => ({
     label: `${pageSize}件`,
     value: pageSize,
@@ -175,35 +154,34 @@
     if (status.value !== "success" || !data.value) {
       return
     }
-    const { source, page, pageSize, ...validQuery } = route.query
-    // 値のない指定（?source）は null になる。
-    // 応答の「絞り込みなし」の null と一致させないよう、文字列に限定する
-    const isSourceValid =
-      typeof source === "string" && source === data.value.source
-    // 02 のような表記は API でも有効なため、整数に変換して比較する
-    const isPageValid =
-      typeof page === "string" &&
-      PAGE_NUMBER_PATTERN.test(page) &&
-      Number(page) === data.value.page
-    const isPageSizeValid =
-      typeof pageSize === "string" && pageSize === String(data.value.pageSize)
+    const { source, page, pageSize, ...otherQuery } = route.query
+    const validQuery = {
+      // 値のない指定（?source）は null になる。
+      // 応答の「絞り込みなし」の null と一致させないよう、文字列に限定する
+      source:
+        typeof source === "string" && source === data.value.source
+          ? source
+          : undefined,
+      // 02 のような表記は API でも有効なため、整数に変換して比較する
+      page:
+        typeof page === "string" &&
+        PAGE_NUMBER_PATTERN.test(page) &&
+        Number(page) === data.value.page
+          ? page
+          : undefined,
+      pageSize: pageSize === String(data.value.pageSize) ? pageSize : undefined,
+    }
     if (
-      (source === undefined || isSourceValid) &&
-      (page === undefined || isPageValid) &&
-      (pageSize === undefined || isPageSizeValid)
+      source === validQuery.source &&
+      page === validQuery.page &&
+      pageSize === validQuery.pageSize
     ) {
       return
     }
-    if (isSourceValid) {
-      validQuery.source = source
-    }
-    if (isPageValid) {
-      validQuery.page = page
-    }
-    if (isPageSizeValid) {
-      validQuery.pageSize = pageSize
-    }
-    await navigateTo({ query: validQuery, hash: route.hash }, { replace: true })
+    await navigateTo(
+      { query: { ...otherQuery, ...validQuery }, hash: route.hash },
+      { replace: true },
+    )
   }
 
   await removeInvalidQuery()
@@ -212,89 +190,48 @@
   watch(status, removeInvalidQuery)
 
   // 取得先やページを切り替える URL に含める件数。
-  // URL に指定がない場合は追加しない
+  // URL に指定がない場合は追加しない。
   // 件数を変更した直後に切り替えても選択した件数を維持するため、取得中は前の値を保持する応答ではなく、URL の値を使用する
   const inheritedPageSize = computed(() =>
     PAGE_SIZES.find((value) => String(value) === route.query.pageSize),
   )
 
+  /**
+   * 取得先・ページ・件数を指定したルートを返す。
+   * 取得先と件数は、省略すると現在の値を維持する。
+   * ページは、省略すると 1 ページ目になる。
+   */
+  const buildRoute = ({
+    source = data.value?.source,
+    page,
+    pageSize = inheritedPageSize.value,
+  }: {
+    source?: string | null
+    page?: number
+    pageSize?: number
+  }) => ({
+    // null のまま渡すと、値のない ?source が URL に出力される
+    query: { source: source ?? undefined, page, pageSize },
+  })
+
   const sourceOptions = computed(() =>
     [{ slug: null, name: "全て" }, ...(data.value?.sources ?? [])].map(
       ({ slug, name }) => ({
         label: name,
-        to: {
-          query: {
-            source: slug ?? undefined,
-            pageSize: inheritedPageSize.value,
-          },
-        },
+        to: buildRoute({ source: slug }),
         isSelected: slug === data.value?.source,
       }),
     ),
   )
 
-  /** 取得先を選択するボタンの外観を返す。 */
-  const getSourceButtonProps = ({
-    isSelected,
-  }: {
-    isSelected: boolean
-  }): ButtonProps =>
-    // subtle の既定の背景は未選択のボタンとの差が小さいため、一段濃い灰色を指定する
-    isSelected
-      ? { variant: "subtle", class: "bg-accented" }
-      : { variant: "outline" }
-
-  /**
-   * 取得先を区別するためのバッジの配色を返す。
-   * 配色が未定義の取得先は灰色とする。
-   */
-  const getSourceBadgeProps = ({
-    sourceName,
-  }: {
-    sourceName: string
-  }): BadgeProps => SOURCE_BADGE_PROPS[sourceName] ?? { color: "neutral" }
-
   /** 選択中の取得先を維持し、選択した件数の 1 ページ目に遷移する。 */
   const selectPageSize = async (pageSize: number) => {
-    await navigateTo({
-      query: { source: data.value?.source ?? undefined, pageSize },
-    })
+    await navigateTo(buildRoute({ pageSize }))
   }
 
-  /**
-   * URL の指定に応じた記事を再度取得する。
-   * 取得に成功するまで、エラーの表示は継続する。
-   */
-  const retryFetch = async () => {
-    await refresh()
-  }
-
-  const errorActions = computed(() => {
-    const actions: ButtonProps[] = [
-      {
-        label: "再試行",
-        color: "neutral",
-        variant: "outline",
-        size: "sm",
-        loading: status.value === "pending",
-        onClick: retryFetch,
-      },
-    ]
-    // 指定がない URL では移動先が現在の URL と同じになり、再試行と区別できないため表示しない
-    if (
-      route.query.source !== undefined ||
-      route.query.page !== undefined ||
-      route.query.pageSize !== undefined
-    ) {
-      actions.unshift({
-        label: "ホームに戻る",
-        color: "neutral",
-        variant: "outline",
-        size: "sm",
-        to: "/",
-      })
-    }
-    return actions
+  const hasArticleQuery = computed(() => {
+    const { source, page, pageSize } = route.query
+    return [source, page, pageSize].some((value) => value !== undefined)
   })
 
   /**
@@ -303,16 +240,10 @@
    * ページの切り替えを URL の遷移として実装し、再読み込みやブラウザの戻る操作で同一のページに復帰できるようにする。
    * UPagination が page を引数として呼び出すため、オブジェクトでは受け取らない。
    */
-  const buildPageRoute = (page: number) => ({
-    query: {
-      source: data.value?.source ?? undefined,
-      page,
-      pageSize: inheritedPageSize.value,
-    },
-  })
+  const buildPageRoute = (page: number) => buildRoute({ page })
 
   // Nuxt の既定ではクエリのみの遷移でスクロール位置が保持され、一覧の下部のページ番号を選択すると新しいページの末尾が表示される。
-  // 新しい記事の取得後に先頭までスクロールする
+  // 表示中の取得先・ページ・件数が変更された時点で、先頭までスクロールする
   watch(
     [
       () => data.value?.source,
