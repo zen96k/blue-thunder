@@ -18,12 +18,18 @@ describe("エラー画面", () => {
     await page.getByRole("heading", { name: "記事一覧" }).waitFor()
   }
 
+  // 本文の表示項目を、画面に表示される順の文字列の配列で返す
+  const listMainTexts = async () =>
+    (await page.getByRole("main").innerText())
+      .split("\n")
+      .filter((text) => text !== "")
+
   afterEach(async () => {
     await page.close()
   })
 
   describe("存在しない URL", () => {
-    it("ページが見つからない旨を日本語で表示する", async () => {
+    it("ページが見つからない旨・案内・ホーム画面へのリンクだけを日本語で表示する", async () => {
       // Act
       page = await openPage({ path: "/nothing" })
 
@@ -31,9 +37,11 @@ describe("エラー画面", () => {
       expect(await page.getByRole("heading").innerText()).toBe(
         "ページが見つかりません",
       )
-      expect(
-        await page.getByText("URL が正しいか確認してください").isVisible(),
-      ).toBe(true)
+      expect(await listMainTexts()).toEqual([
+        "ページが見つかりません",
+        "URL が正しいか確認してください",
+        "ホームに戻る",
+      ])
     })
 
     // エラー画面は app.vue を経由せず、共通のレイアウトと言語を個別に指定しているため確認する
@@ -89,7 +97,7 @@ describe("エラー画面", () => {
   })
 
   describe("予期しないエラー", () => {
-    it("エラーが発生した旨を日本語で表示する", async () => {
+    it("エラーが発生した旨・案内・ホーム画面へのリンクだけを日本語で表示する", async () => {
       // Act
       page = await openPage({ path: ERROR_PATH })
 
@@ -97,11 +105,11 @@ describe("エラー画面", () => {
       expect(await page.getByRole("heading").innerText()).toBe(
         "エラーが発生しました",
       )
-      expect(
-        await page
-          .getByText("時間をおいて再度アクセスしてください")
-          .isVisible(),
-      ).toBe(true)
+      expect(await listMainTexts()).toEqual([
+        "エラーが発生しました",
+        "時間をおいて再度アクセスしてください",
+        "ホームに戻る",
+      ])
     })
 
     it("エラーの詳細を応答に含めない", async () => {
@@ -126,15 +134,17 @@ describe("エラー画面", () => {
       expect(response!.status()).toBe(500)
     })
 
-    it("ホーム画面へのリンクを選択すると、ホーム画面を表示する", async () => {
-      // Arrange
+    it("ホーム画面へのリンクを選択すると、画面を再読み込みしてホーム画面を表示する", async () => {
+      // Arrange: 再読み込みで失われる値を設定する
       page = await openPage({ path: ERROR_PATH })
+      await page.evaluate("window.isNotReloaded = true")
 
       // Act
       await clickHomeLink()
 
       // Assert
       expect(page.url()).toBe(url("/"))
+      expect(await page.evaluate("window.isNotReloaded")).toBeUndefined()
     })
   })
 })
