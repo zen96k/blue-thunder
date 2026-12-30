@@ -952,3 +952,116 @@ describe("ホーム画面", () => {
     })
   })
 })
+
+// 共有先のサービスは JavaScript を実行せずに読み取る場合があるため、ブラウザを使用せず、サーバーが返す HTML を確認する
+describe("ホーム画面の OGP", () => {
+  const fetchHtml = async ({ path }: { path: string }) => {
+    const response = await fetch(path)
+    return await response.text()
+  }
+
+  const listPreviewTags = ({ html }: { html: string }) =>
+    html.match(/<meta (?:property="og:|name="twitter:)[^>]*>/g)
+
+  it("タイトルにアプリ名を設定する", async () => {
+    // Act
+    const html = await fetchHtml({ path: "/" })
+
+    // Assert
+    expect(html).toContain('<meta property="og:title" content="blue-thunder">')
+  })
+
+  it("説明を設定する", async () => {
+    // Act
+    const html = await fetchHtml({ path: "/" })
+
+    // Assert
+    expect(html).toContain(
+      '<meta property="og:description" content="それは儚い夏の夢">',
+    )
+  })
+
+  it("種類を website に設定する", async () => {
+    // Act
+    const html = await fetchHtml({ path: "/" })
+
+    // Assert
+    expect(html).toContain('<meta property="og:type" content="website">')
+  })
+
+  it("URL に、本番のホーム画面の URL を設定する", async () => {
+    // Act
+    const html = await fetchHtml({ path: "/" })
+
+    // Assert
+    expect(html).toContain(
+      '<meta property="og:url" content="https://blue-thunder.zen96k.vercel.app">',
+    )
+  })
+
+  it("画像を絶対 URL で設定する", async () => {
+    // Act
+    const html = await fetchHtml({ path: "/" })
+
+    // Assert
+    expect(html).toContain(
+      '<meta property="og:image" content="https://blue-thunder.zen96k.vercel.app/og-image.png">',
+    )
+  })
+
+  it("画像の代替テキストに、画像と同じ内容を設定する", async () => {
+    // Act
+    const html = await fetchHtml({ path: "/" })
+
+    // Assert
+    expect(html).toContain(
+      '<meta property="og:image:alt" content="blue-thunder それは儚い夏の夢">',
+    )
+  })
+
+  it("X のカードの種類を、画像を大きく表示する種類に設定する", async () => {
+    // Act
+    const html = await fetchHtml({ path: "/" })
+
+    // Assert
+    expect(html).toContain(
+      '<meta name="twitter:card" content="summary_large_image">',
+    )
+  })
+
+  it("設定した幅と高さの PNG 画像を返す", async () => {
+    // Arrange
+    const html = await fetchHtml({ path: "/" })
+
+    // Act
+    const response = await fetch("/og-image.png")
+
+    // Assert: PNG の幅はオフセット 16、高さはオフセット 20 から、4 バイトずつ記録されている
+    expect(response.status).toBe(200)
+    expect(response.headers.get("content-type")).toBe("image/png")
+    const image = Buffer.from(await response.arrayBuffer())
+    expect(image.readUInt32BE(16)).toBe(1200)
+    expect(image.readUInt32BE(20)).toBe(630)
+    expect(html).toContain('<meta property="og:image:width" content="1200">')
+    expect(html).toContain('<meta property="og:image:height" content="630">')
+  })
+
+  it("URL に取得先とページ番号があっても、同じ内容を設定する", async () => {
+    // Arrange
+    await insertArticles({ db, seeds: buildDatedSeeds({ count: 21 }) })
+    const homeHtml = await fetchHtml({ path: "/" })
+
+    // Act: 転送先のホーム画面の HTML を誤って確認しないよう、転送には追従しない
+    const response = await fetch("/?source=qiita&page=2", {
+      redirect: "manual",
+    })
+
+    // Assert
+    expect(response.status).toBe(200)
+    const html = await response.text()
+    expect(listPreviewTags({ html })).toHaveLength(9)
+    expect(listPreviewTags({ html })).toEqual(
+      listPreviewTags({ html: homeHtml }),
+    )
+  })
+})

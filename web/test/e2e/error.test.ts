@@ -65,6 +65,17 @@ describe("エラー画面", () => {
       expect(response!.status()).toBe(404)
     })
 
+    it("OGP を設定しない", async () => {
+      // Arrange
+      page = await openPage({ path: "/" })
+
+      // Act
+      const response = await page.goto(url("/nothing"))
+
+      // Assert
+      expect(await response!.text()).not.toContain('property="og:')
+    })
+
     it("ホーム画面へのリンクを選択すると、ホーム画面を表示する", async () => {
       // Arrange
       page = await openPage({ path: "/nothing" })

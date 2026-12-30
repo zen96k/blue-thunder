@@ -110,6 +110,23 @@
     Zenn: { color: "info", class: "text-blue-700 dark:text-info" },
   }
 
+  // OGP の URL と画像には絶対 URL が必要なため、本番の URL を指定する
+  const SITE_URL = "https://blue-thunder.zen96k.vercel.app"
+
+  // エラー画面には出力しないよう、nuxt.config.ts ではなくホーム画面で設定する
+  useSeoMeta({
+    ogTitle: "blue-thunder",
+    ogDescription: "それは儚い夏の夢",
+    ogType: "website",
+    // ページ番号や取得先の指定があっても、共有先で同じページとして扱われるよう固定する
+    ogUrl: SITE_URL,
+    ogImage: `${SITE_URL}/og-image.png`,
+    ogImageAlt: "blue-thunder それは儚い夏の夢",
+    ogImageWidth: 1200,
+    ogImageHeight: 630,
+    twitterCard: "summary_large_image",
+  })
+
   const route = useRoute()
 
   // 取得先とページ番号の検証はサーバーに委ね、URL の値をそのまま受け渡す。画面は応答の値を正として表示する
