@@ -1,4 +1,4 @@
-import { eq } from "drizzle-orm"
+import { eq, sql } from "drizzle-orm"
 import { migrate } from "drizzle-orm/libsql/migrator"
 import { join } from "node:path"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
@@ -244,8 +244,9 @@ describe("importArticles", () => {
     })
     // fetch のタイムアウトなどのタイマーは停止せず、取得日時を決定する Date だけを差し替える
     vi.useFakeTimers({ toFake: ["Date"] })
-    // 取得件数や失敗のログでテストの出力が埋まらないようにする
+    // 取得件数・除外・失敗のログでテストの出力が埋まらないようにする
     vi.spyOn(console, "log").mockImplementation(() => {})
+    vi.spyOn(console, "warn").mockImplementation(() => {})
     vi.spyOn(console, "error").mockImplementation(() => {})
   })
 
@@ -349,9 +350,25 @@ describe("importArticles", () => {
       const [article] = await selectArticles({ db })
       expect(article?.title).toBe("記事 1")
     })
+
+    it("URL が http:// で始まる記事も保存する", async () => {
+      // Arrange
+      prepareFetch({
+        time: "2026-12-13T00:00:00.000Z",
+        qiita: [{ url: "http://example.com/items/1", title: "記事 1" }],
+      })
+
+      // Act
+      await importArticles({ db })
+
+      // Assert
+      expect(await selectUrls({ db })).toEqual(["http://example.com/items/1"])
+    })
   })
 
   describe("保存しない記事", () => {
+    // 不備のある記事だけが除外されることを確認するため、どのケースも同じフィードに正常な記事を含める
+
     it("URL がない記事は保存しない", async () => {
       // Arrange
       prepareFetch({
@@ -395,6 +412,113 @@ describe("importArticles", () => {
 
       // Assert
       expect(await selectUrls({ db })).toEqual([ARTICLE.url])
+    })
+
+    it("URL の形式が正しくない記事は保存しない", async () => {
+      // Arrange
+      prepareFetch({
+        time: "2026-12-13T00:00:00.000Z",
+        qiita: [ARTICLE, { url: "https://[", title: "不正な記事" }],
+      })
+
+      // Act
+      await importArticles({ db })
+
+      // Assert
+      expect(await selectUrls({ db })).toEqual([ARTICLE.url])
+    })
+
+    it("URL が javascript: で始まる記事は保存しない", async () => {
+      // Arrange
+      prepareFetch({
+        time: "2026-12-13T00:00:00.000Z",
+        qiita: [ARTICLE, { url: "javascript:alert(1)", title: "不正な記事" }],
+      })
+
+      // Act
+      await importArticles({ db })
+
+      // Assert
+      expect(await selectUrls({ db })).toEqual([ARTICLE.url])
+    })
+
+    it("URL が data: で始まる記事は保存しない", async () => {
+      // Arrange
+      prepareFetch({
+        time: "2026-12-13T00:00:00.000Z",
+        qiita: [ARTICLE, { url: "data:text/html,test", title: "不正な記事" }],
+      })
+
+      // Act
+      await importArticles({ db })
+
+      // Assert
+      expect(await selectUrls({ db })).toEqual([ARTICLE.url])
+    })
+  })
+
+  describe("除外した件数のログ", () => {
+    it("除外した件数を、取得先ごとに理由別で出力する", async () => {
+      // Arrange
+      prepareFetch({
+        time: "2026-12-13T00:00:00.000Z",
+        qiita: [
+          ARTICLE,
+          { title: "URL なし" },
+          { url: "https://[", title: "形式が不正な記事 1" },
+          { url: "https://", title: "形式が不正な記事 2" },
+        ],
+        zenn: [
+          ZENN_ARTICLE,
+          { url: "https://zenn.dev/bob/articles/2" },
+          { url: "javascript:alert(1)", title: "javascript: の記事" },
+        ],
+      })
+
+      // Act
+      await importArticles({ db })
+
+      // Assert
+      // 取得先の順番は確定していないため、並び替えて比較する
+      expect(vi.mocked(console.warn).mock.calls.toSorted()).toEqual([
+        [
+          "qiita: 3 件を除外しました（URL がない: 1 件、URL の形式が正しくない: 2 件）",
+        ],
+        [
+          "zenn: 2 件を除外しました（タイトルがない: 1 件、URL が http://・https:// で始まらない: 1 件）",
+        ],
+      ])
+    })
+
+    it("複数の理由に該当する記事は、先に検査する理由だけで数える", async () => {
+      // Arrange
+      prepareFetch({
+        time: "2026-12-13T00:00:00.000Z",
+        qiita: [ARTICLE, {}, { url: "https://[" }],
+      })
+
+      // Act
+      await importArticles({ db })
+
+      // Assert
+      expect(vi.mocked(console.warn).mock.calls).toEqual([
+        ["qiita: 2 件を除外しました（URL がない: 1 件、タイトルがない: 1 件）"],
+      ])
+    })
+
+    it("除外した記事がない場合は、出力しない", async () => {
+      // Arrange
+      prepareFetch({
+        time: "2026-12-13T00:00:00.000Z",
+        qiita: [ARTICLE],
+        zenn: [ZENN_ARTICLE],
+      })
+
+      // Act
+      await importArticles({ db })
+
+      // Assert
+      expect(console.warn).not.toHaveBeenCalled()
     })
   })
 
@@ -869,7 +993,7 @@ describe("importArticles", () => {
       )
     })
 
-    it("最初の取得先に不正な URL の記事が存在したら、その取得先は先に読み込んだ記事も含めて保存せず、次の取得先は保存する", async () => {
+    it("最初の取得先の記事がすべて除外されたら、次の取得先は保存し、最後に最初の取得先をエラーで通知する", async () => {
       // Arrange
       vi.setSystemTime(new Date("2026-12-13T00:00:00.000Z"))
       const requests = stubFeeds({
@@ -877,10 +1001,7 @@ describe("importArticles", () => {
         zenn: [ZENN_ARTICLE],
         firstFailure: {
           body: atomFeed({
-            entries: [
-              { url: "https://example.com/valid", title: "正常な記事" },
-              { url: "https://[", title: "不正な URL の記事" },
-            ],
+            entries: [{ title: "URL なし 1" }, { title: "URL なし 2" }],
           }),
         },
       })
@@ -894,15 +1015,57 @@ describe("importArticles", () => {
       )
 
       // Assert
-      // 不正な URL 以外の理由（パーサーの失敗など）で失敗しても上記のエラーは同一になるため、取得先ごとのログに受け渡された元の例外で失敗した箇所を判別する
-      expect(console.error).toHaveBeenCalledWith(
-        `${slugOf({ requests, index: 0 })}: 取得に失敗しました`,
-        expect.objectContaining({ code: "ERR_INVALID_URL" }),
-      )
+      const slug = slugOf({ requests, index: 0 })
+      expect(vi.mocked(console.warn).mock.calls).toEqual([
+        [`${slug}: 2 件を除外しました（URL がない: 2 件）`],
+      ])
+      // 見出しとエラーの間で改行されるよう、別々に出力されることも確認する
+      expect(vi.mocked(console.error).mock.calls).toEqual([
+        [`${slug}: 取得に失敗しました`],
+        [
+          expect.objectContaining({
+            message: "フィードの項目がすべて除外されました",
+          }),
+        ],
+      ])
       expect(requests).toHaveLength(2)
       expect(await selectUrls({ db })).toEqual(
         SAVED_URLS[slugOf({ requests, index: 1 })],
       )
+    })
+
+    it("フィードに記事がない取得先は、0 件の成功とする", async () => {
+      // Arrange
+      prepareFetch({ time: "2026-12-13T00:00:00.000Z", qiita: [], zenn: [] })
+
+      // Act
+      await importArticles({ db })
+
+      // Assert
+      expect(vi.mocked(console.log).mock.calls.toSorted()).toEqual([
+        ["qiita: 0 件を保存しました"],
+        ["zenn: 0 件を保存しました"],
+      ])
+      expect(console.error).not.toHaveBeenCalled()
+    })
+
+    it("DB への保存に失敗しても、除外した件数を出力する", async () => {
+      // Arrange
+      prepareFetch({
+        time: "2026-12-13T00:00:00.000Z",
+        qiita: [ARTICLE, { title: "URL なし" }],
+      })
+      await db.run(sql`drop table articles`)
+
+      // Act & Assert
+      await expect(importArticles({ db })).rejects.toThrow(
+        failureMessage({ slugs: ["qiita"] }),
+      )
+
+      // Assert
+      expect(vi.mocked(console.warn).mock.calls).toEqual([
+        ["qiita: 1 件を除外しました（URL がない: 1 件）"],
+      ])
     })
 
     it("最初の取得先がタイムアウトしても、次の取得先は保存し、最後に最初の取得先をエラーで通知する", async () => {
