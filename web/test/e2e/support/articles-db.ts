@@ -22,6 +22,8 @@ export const createArticlesDb = async () => {
   const directory = await mkdtemp(join(tmpdir(), "blue-thunder-e2e-"))
   const databaseUrl = `file:${join(directory, "db.sqlite")}`
   const db = await createMigratedDb({ url: databaseUrl })
+  // 既定では、アプリの読み取りとテストの書き込みが重なるとロックのエラーになるため、同時に実行できる WAL モードにする
+  await db.run(sql`PRAGMA journal_mode = WAL`)
 
   const removeDb = async () => {
     db.$client.close()

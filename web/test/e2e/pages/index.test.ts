@@ -539,8 +539,8 @@ describe("ホーム画面", () => {
       expect(page.url()).toBe(url("/?source=zenn"))
       expect(await isErrorVisible()).toBe(true)
       await Promise.all([
-        page.waitForRequest((request) =>
-          request.url().startsWith(url("/api/articles")),
+        page.waitForResponse((response) =>
+          response.url().startsWith(url("/api/articles")),
         ),
         getRetryButton().click(),
       ])
@@ -674,8 +674,11 @@ describe("ホーム画面", () => {
       await getSourceLink({ name: "Zenn" }).click()
       await getProgressBar().waitFor()
 
-      // Act
-      await page.goBack()
+      // Act: 切り替え後の取得の完了を検出しないよう、戻る操作による取得が始まるまで待機する
+      await Promise.all([
+        page.waitForRequest(url("/api/articles?source=qiita")),
+        page.goBack(),
+      ])
 
       // Assert: 取得中も変更前の取得先を表示するため、進捗バーが非表示になるまで待機してから確認する
       release()
