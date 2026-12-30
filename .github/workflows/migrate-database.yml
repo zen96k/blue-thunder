@@ -1,7 +1,7 @@
 name: migrate-database
 
-# 本番の DB を変更するため、push などでは直接起動せず、手動実行（Actions の画面・GitHub CLI・API）と、
-# デプロイ（deploy-production）からの呼び出しの場合のみ実行する。呼び出しとするのは、デプロイ時も同一の手順・排他制御でマイグレーションするため
+# 本番の DB を変更するため、push などでは直接起動せず、手動実行（Actions の画面・GitHub CLI・API）と、デプロイ（deploy-production）からの呼び出しの場合のみ実行する。
+# 呼び出しとするのは、デプロイ時も同一の手順・排他制御でマイグレーションするため
 on:
   workflow_dispatch:
   workflow_call:

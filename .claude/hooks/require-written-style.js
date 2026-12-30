@@ -1,8 +1,7 @@
 // 返答と外部に出力する文章に、話し言葉や和語の動詞（漢語の熟語に置換する決め事のもの）が残っていたら阻止する
 // 対象：
 //   Stop       … ユーザーへの返答（last_assistant_message）
-//   PreToolUse … Codex の検証に提出する返答（【返答ここから】〜【返答ここまで】）、git commit のメッセージ、
-//                GitHub の Issue・PR への書き込み（GitHub の MCP のタイトル・本文・コメント）
+//   PreToolUse … Codex の検証に提出する返答（【返答ここから】〜【返答ここまで】）、git commit のメッセージ、GitHub の Issue・PR への書き込み（GitHub の MCP のタイトル・本文・コメント）
 // 検証の後に返答を修正すると Codex の検証を再実行することになるため、Codex に提出する時点でも検査する
 // 画面の文言などの引用は「」『』で囲めば対象外（コード・URL・> の引用行も除外する）
 const fs = require('fs')
@@ -57,7 +56,8 @@ const EXCLUDED = [
 
 // GitHub の MCP で、文章として書き込む項目の名前（ID・ブランチ名などは検査しない）
 const TEXT_KEYS = new Set(['title', 'body'])
-// Issue・PR・コメントを書き込むツールのみを検査する。読み取りを除外した全部を対象にすると、create_or_update_file・push_files のファイルの中身（コード）まで検査してしまうため
+// Issue・PR・コメントを書き込むツールのみを検査する。
+// 読み取りを除外した全部を対象にすると、create_or_update_file・push_files のファイルの中身（コード）まで検査してしまうため
 const GITHUB_WRITE_TOOL = /^mcp__github__(issue_write|create_pull_request|update_pull_request|add_issue_comment|update_issue_comment|add_reply_to_pull_request_comment|add_comment_to_pending_review|pull_request_review_write)$/
 
 const REPLY_START = '【返答ここから】'

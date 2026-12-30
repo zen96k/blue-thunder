@@ -2,8 +2,7 @@
 
 set -euxo pipefail
 
-# package.json・package-lock.json・.npmrc・Node/npm のバージョンが前回のインストール成功時と同一で、
-# npm ls --all でも依存の不足・不一致がない場合は npm ci を省略する
+# package.json・package-lock.json・.npmrc・Node/npm のバージョンが前回のインストール成功時と同一で、npm ls --all でも依存の不足・不一致がない場合は npm ci を省略する
 # ハッシュは入力のみを参照するため、node_modules からパッケージが削除されても、ハッシュのみでは検知できない
 # 判定用のハッシュはインストール成功後に node_modules/.install-stamp へ書き込む
 

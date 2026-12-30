@@ -52,7 +52,8 @@ describe("記事の取り込みのスクリプト", () => {
     vi.stubEnv("NUXT_DATABASE_AUTH_TOKEN", "")
     vi.stubGlobal("fetch", async (input: string) => {
       const response = new Response(FEED)
-      // 取得処理は記事の URL を response.url を基準に解決する。new Response() では空文字になるため、取得先の URL を設定する
+      // 取得処理は記事の URL を response.url を基準に解決する。
+      // new Response() では空文字になるため、取得先の URL を設定する
       Object.defineProperty(response, "url", { value: input })
       return response
     })

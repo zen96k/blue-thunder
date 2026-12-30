@@ -1,7 +1,8 @@
 import { drizzle } from "drizzle-orm/libsql"
 
 /**
- * libSQL（Turso）に接続する Drizzle の DB を作成する。url が空の場合は例外を送出する。
+ * libSQL（Turso）に接続する Drizzle の DB を作成する。
+ * url が空の場合は例外を送出する。
  *
  * Nuxt の中（server/utils/db.ts）と GitHub Actions のスクリプトの両方から使用するため、Nuxt の機能に依存させない。
  */

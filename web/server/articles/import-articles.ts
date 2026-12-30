@@ -24,7 +24,10 @@ const isTrackingParam = ({ param }: { param: string }) => {
   }
 }
 
-/** URL のクエリから utm_* のパラメーターを除外した文字列を返す。クエリがある場合は、引数の URL オブジェクトの search に除去後の値を代入する。 */
+/**
+ * URL のクエリから utm_* のパラメーターを除外した文字列を返す。
+ * クエリがある場合は、引数の URL オブジェクトの search に除去後の値を代入する。
+ */
 const removeTrackingParams = ({ url }: { url: URL }) => {
   if (url.search === "") {
     return url.toString()
@@ -38,7 +41,10 @@ const removeTrackingParams = ({ url }: { url: URL }) => {
   return url.toString()
 }
 
-/** フィードを取得し、パース結果とリダイレクト後の URL を返す。HTTP のエラーとタイムアウトでは例外を送出する。 */
+/**
+ * フィードを取得し、パース結果とリダイレクト後の URL を返す。
+ * HTTP のエラーとタイムアウトでは例外を送出する。
+ */
 const fetchFeed = async ({ source }: { source: Source }) => {
   const response = await fetch(source.feedUrl, {
     signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
@@ -50,7 +56,10 @@ const fetchFeed = async ({ source }: { source: Source }) => {
   return { feed: parseFeed(await response.text()), baseUrl: response.url }
 }
 
-/** フィードの 1 項目を articles の行に変換する。不備のある項目では、行の代わりに除外の理由を返す。 */
+/**
+ * フィードの 1 項目を articles の行に変換する。
+ * 不備のある項目では、行の代わりに除外の理由を返す。
+ */
 const buildArticleRow = ({
   source,
   item,
@@ -92,7 +101,10 @@ const buildArticleRow = ({
   }
 }
 
-/** フィードの項目を articles の行に変換し、除外した項目の理由別の件数と併せて返す。utm_* の除去後の URL が同一の項目は1行に集約する。 */
+/**
+ * フィードの項目を articles の行に変換し、除外した項目の理由別の件数と併せて返す。
+ * utm_* の除去後の URL が同一の項目は1行に集約する。
+ */
 const buildArticleRows = ({
   source,
   feed,
@@ -119,7 +131,10 @@ const buildArticleRows = ({
   return { rows: [...rows.values()], exclusionCounts }
 }
 
-/** 除外した項目の件数を、理由別の内訳を付けてログに出力する。除外した項目がない場合は出力しない。 */
+/**
+ * 除外した項目の件数を、理由別の内訳を付けてログに出力する。
+ * 除外した項目がない場合は出力しない。
+ */
 const logExclusions = ({
   source,
   exclusionCounts,
@@ -177,7 +192,8 @@ const saveArticles = async ({
 }
 
 /**
- * すべての取得先のフィードを取得し、記事を DB に保存する。失敗した取得先があっても残りの処理を継続し、最後に例外を送出する。
+ * すべての取得先のフィードを取得し、記事を DB に保存する。
+ * 失敗した取得先があっても残りの処理を継続し、最後に例外を送出する。
  *
  * GitHub Actions からも実行するため、Nuxt の useDb() ではなく DB の接続を引数で受け取る。
  */
