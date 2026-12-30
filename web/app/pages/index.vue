@@ -60,46 +60,11 @@
       />
 
       <ul class="divide-y divide-default">
-        <!-- wrap-break-word では長い著者名が折り返されず、画面が横方向にスクロールするため、wrap-anywhere を指定する -->
-        <li
+        <ArticleListItem
           v-for="article in data.articles"
           :key="article.id"
-          class="py-4 wrap-anywhere"
-        >
-          <div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
-            <UBadge
-              v-bind="getSourceBadgeProps({ sourceName: article.sourceName })"
-              :label="article.sourceName"
-              variant="subtle"
-            />
-            <span
-              v-if="article.author"
-              class="text-muted"
-            >
-              {{ article.author }}
-            </span>
-            <!--
-              利用者のブラウザのタイムゾーンで表示する。
-              NuxtTime はハイドレーション前にブラウザ側で文字列を更新するため、SSR の HTML との不一致が発生しない
-            -->
-            <NuxtTime
-              v-if="article.publishedAt"
-              class="text-muted"
-              date-style="long"
-              :datetime="article.publishedAt"
-              locale="ja-JP"
-              time-style="short"
-            />
-          </div>
-          <ULink
-            class="mt-1 block text-lg font-semibold text-highlighted hover:underline"
-            rel="noopener noreferrer"
-            target="_blank"
-            :to="article.url"
-          >
-            {{ article.title }}
-          </ULink>
-        </li>
+          :article="article"
+        />
       </ul>
 
       <UPagination
@@ -116,13 +81,7 @@
 </template>
 
 <script setup lang="ts">
-  import type { BadgeProps, ButtonProps } from "@nuxt/ui"
-
-  // 既定の文字色は、ライトでは背景とのコントラスト比が 4.5 未満のため、濃い色を指定する
-  const SOURCE_BADGE_PROPS: Record<string, BadgeProps> = {
-    Qiita: { color: "success", class: "text-green-800 dark:text-success" },
-    Zenn: { color: "info", class: "text-blue-700 dark:text-info" },
-  }
+  import type { ButtonProps } from "@nuxt/ui"
 
   const PAGE_SIZE_ITEMS = PAGE_SIZES.map((pageSize) => ({
     label: `${pageSize}件`,
@@ -243,16 +202,6 @@
     isSelected
       ? { variant: "subtle", class: "bg-accented" }
       : { variant: "outline" }
-
-  /**
-   * 取得先を区別するためのバッジの配色を返す。
-   * 配色が未定義の取得先は灰色とする。
-   */
-  const getSourceBadgeProps = ({
-    sourceName,
-  }: {
-    sourceName: string
-  }): BadgeProps => SOURCE_BADGE_PROPS[sourceName] ?? { color: "neutral" }
 
   /** 選択中の取得先を維持し、選択した件数の 1 ページ目に遷移する。 */
   const selectPageSize = async (pageSize: number) => {
