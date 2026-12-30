@@ -89,6 +89,18 @@ describe("ホーム画面", () => {
   const readPageWidth = async () =>
     await page.evaluate("document.documentElement.scrollWidth")
 
+  // 文字列の行ごとに、両端が画面の内側にあり、省略などで切り取られていなければ true を返す
+  const listLineFits = async ({ text }: { text: string }) =>
+    await page.getByText(text, { exact: true }).evaluate((element) => {
+      const range = document.createRange()
+      range.selectNodeContents(element)
+      return [...range.getClientRects()].map(({ left, right, top, height }) =>
+        [left + 1, right - 1].every(
+          (x) => document.elementFromPoint(x, top + height / 2) === element,
+        ),
+      )
+    })
+
   const readSourceColor = async ({ sourceName }: { sourceName: string }) =>
     await page
       .getByRole("listitem")
@@ -1164,6 +1176,40 @@ describe("ホーム画面", () => {
 
       // Assert
       await waitForCurrentPage({ page, pageNumber: 113 })
+      expect(await readPageWidth()).toBe(320)
+    })
+
+    it("タイトルに空白のない長い文字列があれば、折り返し、横方向にスクロールせずに全体を表示する", async () => {
+      // Arrange
+      const title =
+        "useAsyncDataWithTypeScriptGenericsAndRuntimeConfigValidation"
+      await insertArticles({ db, seeds: [{ title }] })
+      page = await openPage({ path: "/" })
+
+      // Act
+      await page.setViewportSize({ width: 320, height: 568 })
+
+      // Assert
+      const lineFits = await listLineFits({ text: title })
+      expect(lineFits.length).toBeGreaterThan(1)
+      expect(lineFits).not.toContain(false)
+      expect(await readPageWidth()).toBe(320)
+    })
+
+    it("著者名が空白のない長い文字列であれば、折り返し、横方向にスクロールせずに全体を表示する", async () => {
+      // Arrange
+      const author =
+        "frontend_engineer_who_loves_typescript_and_vue_and_nuxt_2026"
+      await insertArticles({ db, seeds: [{ title: "記事", author }] })
+      page = await openPage({ path: "/" })
+
+      // Act
+      await page.setViewportSize({ width: 320, height: 568 })
+
+      // Assert
+      const lineFits = await listLineFits({ text: author })
+      expect(lineFits.length).toBeGreaterThan(1)
+      expect(lineFits).not.toContain(false)
       expect(await readPageWidth()).toBe(320)
     })
   })
