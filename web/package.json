@@ -14,6 +14,8 @@
     "test": "vitest run --coverage"
   },
   "dependencies": {
+    "@iconify-json/fluent-emoji-flat": "1.2.6",
+    "@iconify-json/lucide": "1.2.170",
     "@libsql/client": "0.18.0",
     "@nuxt/ui": "4.13.3",
     "@rowanmanning/feed-parser": "2.1.5",
