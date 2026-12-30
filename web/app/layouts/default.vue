@@ -6,7 +6,6 @@
     -->
     <UHeader
       class="static"
-      title="blue-thunder"
       :toggle="false"
       :ui="{ title: 'items-center text-2xl' }"
     >
