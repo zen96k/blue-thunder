@@ -18,8 +18,15 @@ export const createDb = ({
     throw new Error("NUXT_DATABASE_URL が設定されていません")
   }
   return drizzle({
-    connection: { url, authToken: authToken || undefined },
+    connection: {
+      url,
+      // 空文字のまま渡すと、リモートの接続で空の Bearer トークンが送信されるため、未設定として扱う
+      authToken: authToken || undefined,
+    },
     // drizzle.config.ts と同様に、TypeScript の camelCase を DB の snake_case に対応させる
     casing: "snake_case",
   })
 }
+
+/** createDb で作成した DB の接続の型。 */
+export type Db = ReturnType<typeof createDb>

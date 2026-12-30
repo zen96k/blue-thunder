@@ -1,11 +1,10 @@
 import { eq, sql } from "drizzle-orm"
-import { migrate } from "drizzle-orm/libsql/migrator"
-import { join } from "node:path"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { importArticles } from "../../../../server/articles/import-articles.ts"
-import { createDb } from "../../../../server/database/client.ts"
+import type { Db } from "../../../../server/database/client.ts"
 import { articles } from "../../../../server/database/schema/articles.ts"
 import { sources } from "../../../../server/database/schema/sources.ts"
+import { createMigratedDb } from "../../../support/create-migrated-db.ts"
 
 // マイグレーション 0001_seed_sources.sql で登録される取得先のフィード。
 // 取得処理が DB の取得先から URL を読み込む処理まで通すため、取得先は DB に追加せずマイグレーションのものを使用する
@@ -171,34 +170,21 @@ const stubFeeds = ({
     firstFailure,
   })
 
-let db: ReturnType<typeof createDb>
+let db: Db
 
-// 取得日時は Date.now() から決定され秒単位で保存されるため、取得ごとに 1 秒以上ずらした時刻とする
-const prepareFetch = ({
-  time,
-  qiita = [],
-  zenn = [],
-}: {
-  time: string
-  qiita?: Entry[]
-  zenn?: Entry[]
-}) => {
-  vi.setSystemTime(new Date(time))
-  stubFeeds({ qiita, zenn })
-}
-
-const selectArticles = async ({ db }: { db: ReturnType<typeof createDb> }) =>
+const selectArticles = async ({ db }: { db: Db }) =>
   await db.select().from(articles).orderBy(articles.url)
 
-const selectUrls = async ({ db }: { db: ReturnType<typeof createDb> }) =>
+const selectUrls = async ({ db }: { db: Db }) =>
   (await selectArticles({ db })).map((article) => article.url)
 
-const selectSourceIds = async ({ db }: { db: ReturnType<typeof createDb> }) =>
+const selectSourceIds = async ({ db }: { db: Db }) =>
   Object.fromEntries(
     (await db.select().from(sources)).map((source) => [source.slug, source.id]),
   )
 
-// 同じ記事を再度取得するケースの 1 回目と 2 回目の取得日時
+// どのケースも FIRST_FETCH の時刻に取得し、再度取得するケースの 2 回目だけ SECOND_FETCH に進める。
+// 取得日時は秒単位で保存されるため、1 秒以上ずらした時刻とする
 const FIRST_FETCH = "2026-12-13T00:00:00.000Z"
 const SECOND_FETCH = "2026-12-13T12:00:00.000Z"
 
@@ -241,15 +227,9 @@ const failureMessage = ({ slugs }: { slugs: string[] }) =>
 
 describe("importArticles", () => {
   beforeEach(async () => {
-    db = createDb({ url: ":memory:", authToken: undefined })
-    await migrate(db, {
-      migrationsFolder: join(
-        import.meta.dirname,
-        "../../../../server/database/migrations",
-      ),
-    })
+    db = await createMigratedDb({ url: ":memory:" })
     // fetch のタイムアウトなどのタイマーは停止せず、取得日時を決定する Date だけを差し替える
-    vi.useFakeTimers({ toFake: ["Date"] })
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date(FIRST_FETCH) })
     // 取得件数・除外・失敗のログでテストの出力が埋まらないようにする
     vi.spyOn(console, "log").mockImplementation(() => {})
     vi.spyOn(console, "warn").mockImplementation(() => {})
@@ -267,8 +247,7 @@ describe("importArticles", () => {
   describe("保存する内容", () => {
     it("Atom と RSS の記事を、取得先・タイトル・著者・投稿日時・取得日時を付与して保存する", async () => {
       // Arrange
-      prepareFetch({
-        time: "2026-12-13T00:00:00.000Z",
+      stubFeeds({
         qiita: [ARTICLE],
         zenn: [
           {
@@ -283,7 +262,7 @@ describe("importArticles", () => {
       await importArticles({ db })
 
       // Assert
-      const fetchedAt = new Date("2026-12-13T00:00:00.000Z")
+      const fetchedAt = new Date(FIRST_FETCH)
       const sourceIds = await selectSourceIds({ db })
       expect(await selectArticles({ db })).toEqual([
         {
@@ -313,10 +292,7 @@ describe("importArticles", () => {
 
     it("著者・投稿日時がない記事は、NULL で保存する", async () => {
       // Arrange
-      prepareFetch({
-        time: "2026-12-13T00:00:00.000Z",
-        qiita: [{ url: ARTICLE.url, title: "記事 1" }],
-      })
+      stubFeeds({ qiita: [{ url: ARTICLE.url, title: "記事 1" }] })
 
       // Act
       await importArticles({ db })
@@ -329,10 +305,7 @@ describe("importArticles", () => {
 
     it("著者が複数存在する場合は、先頭の 1 人を保存する", async () => {
       // Arrange
-      prepareFetch({
-        time: "2026-12-13T00:00:00.000Z",
-        qiita: [{ ...ARTICLE, authors: ["alice", "bob"] }],
-      })
+      stubFeeds({ qiita: [{ ...ARTICLE, authors: ["alice", "bob"] }] })
 
       // Act
       await importArticles({ db })
@@ -344,10 +317,7 @@ describe("importArticles", () => {
 
     it("タイトルの前後に空白がある記事は、空白を除去したタイトルで保存する", async () => {
       // Arrange
-      prepareFetch({
-        time: "2026-12-13T00:00:00.000Z",
-        qiita: [{ url: ARTICLE.url, rawTitle: "&#32;記事 1&#32;" }],
-      })
+      stubFeeds({ qiita: [{ url: ARTICLE.url, rawTitle: "&#32;記事 1&#32;" }] })
 
       // Act
       await importArticles({ db })
@@ -359,8 +329,7 @@ describe("importArticles", () => {
 
     it("URL が http:// で始まる記事も保存する", async () => {
       // Arrange
-      prepareFetch({
-        time: "2026-12-13T00:00:00.000Z",
+      stubFeeds({
         qiita: [{ url: "http://example.com/items/1", title: "記事 1" }],
       })
 
@@ -377,10 +346,7 @@ describe("importArticles", () => {
 
     it("URL がない記事は保存しない", async () => {
       // Arrange
-      prepareFetch({
-        time: "2026-12-13T00:00:00.000Z",
-        qiita: [{ title: "URL なし" }, ARTICLE],
-      })
+      stubFeeds({ qiita: [{ title: "URL なし" }, ARTICLE] })
 
       // Act
       await importArticles({ db })
@@ -391,8 +357,7 @@ describe("importArticles", () => {
 
     it("タイトルがない記事は保存しない", async () => {
       // Arrange
-      prepareFetch({
-        time: "2026-12-13T00:00:00.000Z",
+      stubFeeds({
         qiita: [{ url: "https://qiita.com/alice/items/2" }, ARTICLE],
       })
 
@@ -405,8 +370,7 @@ describe("importArticles", () => {
 
     it("タイトルが空白だけの記事は保存しない", async () => {
       // Arrange
-      prepareFetch({
-        time: "2026-12-13T00:00:00.000Z",
+      stubFeeds({
         qiita: [
           { url: "https://qiita.com/alice/items/2", rawTitle: "&#32;&#32;" },
           ARTICLE,
@@ -422,10 +386,7 @@ describe("importArticles", () => {
 
     it("URL の形式が正しくない記事は保存しない", async () => {
       // Arrange
-      prepareFetch({
-        time: "2026-12-13T00:00:00.000Z",
-        qiita: [ARTICLE, { url: "https://[", title: "不正な記事" }],
-      })
+      stubFeeds({ qiita: [ARTICLE, { url: "https://[", title: "不正な記事" }] })
 
       // Act
       await importArticles({ db })
@@ -436,8 +397,7 @@ describe("importArticles", () => {
 
     it("URL が javascript: で始まる記事は保存しない", async () => {
       // Arrange
-      prepareFetch({
-        time: "2026-12-13T00:00:00.000Z",
+      stubFeeds({
         qiita: [ARTICLE, { url: "javascript:alert(1)", title: "不正な記事" }],
       })
 
@@ -450,8 +410,7 @@ describe("importArticles", () => {
 
     it("URL が data: で始まる記事は保存しない", async () => {
       // Arrange
-      prepareFetch({
-        time: "2026-12-13T00:00:00.000Z",
+      stubFeeds({
         qiita: [ARTICLE, { url: "data:text/html,test", title: "不正な記事" }],
       })
 
@@ -466,8 +425,7 @@ describe("importArticles", () => {
   describe("除外した件数のログ", () => {
     it("除外した件数を、取得先ごとに理由別で出力する", async () => {
       // Arrange
-      prepareFetch({
-        time: "2026-12-13T00:00:00.000Z",
+      stubFeeds({
         qiita: [
           ARTICLE,
           { title: "URL なし" },
@@ -498,10 +456,7 @@ describe("importArticles", () => {
 
     it("複数の理由に該当する記事は、先に検査する理由だけで数える", async () => {
       // Arrange
-      prepareFetch({
-        time: "2026-12-13T00:00:00.000Z",
-        qiita: [ARTICLE, {}, { url: "https://[" }],
-      })
+      stubFeeds({ qiita: [ARTICLE, {}, { url: "https://[" }] })
 
       // Act
       await importArticles({ db })
@@ -514,11 +469,7 @@ describe("importArticles", () => {
 
     it("除外した記事がない場合は、出力しない", async () => {
       // Arrange
-      prepareFetch({
-        time: "2026-12-13T00:00:00.000Z",
-        qiita: [ARTICLE],
-        zenn: [ZENN_ARTICLE],
-      })
+      stubFeeds({ qiita: [ARTICLE], zenn: [ZENN_ARTICLE] })
 
       // Act
       await importArticles({ db })
@@ -531,8 +482,7 @@ describe("importArticles", () => {
   describe("URL の整形", () => {
     it("URL から utm_* のクエリだけを除去して保存する", async () => {
       // Arrange
-      prepareFetch({
-        time: "2026-12-13T00:00:00.000Z",
+      stubFeeds({
         qiita: [
           {
             url: "https://qiita.com/alice/items/1?utm_source=feed&utm_campaign=popular",
@@ -558,8 +508,7 @@ describe("importArticles", () => {
 
     it("%75tm_source のようにエンコードされたキーも削除する", async () => {
       // Arrange
-      prepareFetch({
-        time: "2026-12-13T00:00:00.000Z",
+      stubFeeds({
         qiita: [
           {
             url: "https://qiita.com/alice/items/1?%75tm_source=feed&q=x",
@@ -579,8 +528,7 @@ describe("importArticles", () => {
 
     it("デコードできないキーは、デコードせずにそのまま utm_ か判定する", async () => {
       // Arrange
-      prepareFetch({
-        time: "2026-12-13T00:00:00.000Z",
+      stubFeeds({
         qiita: [
           {
             url: "https://qiita.com/alice/items/1?utm_%ZZ=1&q%ZZ=2",
@@ -600,8 +548,7 @@ describe("importArticles", () => {
 
     it("空のクエリ区間は保持する", async () => {
       // Arrange
-      prepareFetch({
-        time: "2026-12-13T00:00:00.000Z",
+      stubFeeds({
         qiita: [
           {
             url: "https://qiita.com/alice/items/1?a=1&&utm_source=x&b=2",
@@ -619,9 +566,21 @@ describe("importArticles", () => {
       ])
     })
 
+    it("末尾が「?」だけの URL は、「?」を保持する", async () => {
+      // Arrange
+      stubFeeds({ qiita: [{ ...ARTICLE, url: `${ARTICLE.url}?` }] })
+
+      // Act
+      await importArticles({ db })
+
+      // Assert
+      expect(await selectUrls({ db })).toEqual([
+        "https://qiita.com/alice/items/1?",
+      ])
+    })
+
     it("相対 URL は、リダイレクト後の応答の URL を基準に絶対 URL にする", async () => {
       // Arrange
-      vi.setSystemTime(new Date("2026-12-13T00:00:00.000Z"))
       stubFetch({
         feeds: {
           [QIITA_FEED_URL]: {
@@ -649,9 +608,10 @@ describe("importArticles", () => {
 
     it("内容が変化しなければ、last_fetched_at だけを進める", async () => {
       // Arrange
-      prepareFetch({ time: FIRST_FETCH, qiita: [ARTICLE] })
+      stubFeeds({ qiita: [ARTICLE] })
       await importArticles({ db })
-      prepareFetch({ time: SECOND_FETCH, qiita: [ARTICLE] })
+      vi.setSystemTime(new Date(SECOND_FETCH))
+      stubFeeds({ qiita: [ARTICLE] })
       const [first] = await selectArticles({ db })
       expect(first).toMatchObject({
         updatedAt: new Date(FIRST_FETCH),
@@ -669,12 +629,10 @@ describe("importArticles", () => {
 
     it("タイトルが変更されたら、タイトルと updated_at を更新する", async () => {
       // Arrange
-      prepareFetch({ time: FIRST_FETCH, qiita: [ARTICLE] })
+      stubFeeds({ qiita: [ARTICLE] })
       await importArticles({ db })
-      prepareFetch({
-        time: SECOND_FETCH,
-        qiita: [{ ...ARTICLE, title: "記事 1（改訂）" }],
-      })
+      vi.setSystemTime(new Date(SECOND_FETCH))
+      stubFeeds({ qiita: [{ ...ARTICLE, title: "記事 1（改訂）" }] })
       const [first] = await selectArticles({ db })
       expect(first).toMatchObject({
         title: "記事 1",
@@ -697,12 +655,10 @@ describe("importArticles", () => {
 
     it("著者が変更されたら、著者と updated_at を更新する", async () => {
       // Arrange
-      prepareFetch({ time: FIRST_FETCH, qiita: [ARTICLE] })
+      stubFeeds({ qiita: [ARTICLE] })
       await importArticles({ db })
-      prepareFetch({
-        time: SECOND_FETCH,
-        qiita: [{ ...ARTICLE, authors: ["alice2"] }],
-      })
+      vi.setSystemTime(new Date(SECOND_FETCH))
+      stubFeeds({ qiita: [{ ...ARTICLE, authors: ["alice2"] }] })
       const [first] = await selectArticles({ db })
       expect(first).toMatchObject({
         author: "alice",
@@ -725,10 +681,10 @@ describe("importArticles", () => {
 
     it("投稿日時が変更されたら、投稿日時と updated_at を更新する", async () => {
       // Arrange
-      prepareFetch({ time: FIRST_FETCH, qiita: [ARTICLE] })
+      stubFeeds({ qiita: [ARTICLE] })
       await importArticles({ db })
-      prepareFetch({
-        time: SECOND_FETCH,
+      vi.setSystemTime(new Date(SECOND_FETCH))
+      stubFeeds({
         qiita: [{ ...ARTICLE, published: "2026-12-03T00:00:00.000Z" }],
       })
       const [first] = await selectArticles({ db })
@@ -753,12 +709,10 @@ describe("importArticles", () => {
 
     it("フィードから著者が欠落しても、以前に保存した著者を保持し、updated_at も変更しない", async () => {
       // Arrange
-      prepareFetch({ time: FIRST_FETCH, qiita: [ARTICLE] })
+      stubFeeds({ qiita: [ARTICLE] })
       await importArticles({ db })
-      prepareFetch({
-        time: SECOND_FETCH,
-        qiita: [{ ...ARTICLE, authors: undefined }],
-      })
+      vi.setSystemTime(new Date(SECOND_FETCH))
+      stubFeeds({ qiita: [{ ...ARTICLE, authors: undefined }] })
       const [first] = await selectArticles({ db })
       expect(first).toMatchObject({
         author: "alice",
@@ -777,12 +731,10 @@ describe("importArticles", () => {
 
     it("フィードから投稿日時が欠落しても、以前に保存した投稿日時を保持し、updated_at も変更しない", async () => {
       // Arrange
-      prepareFetch({ time: FIRST_FETCH, qiita: [ARTICLE] })
+      stubFeeds({ qiita: [ARTICLE] })
       await importArticles({ db })
-      prepareFetch({
-        time: SECOND_FETCH,
-        qiita: [{ ...ARTICLE, published: undefined }],
-      })
+      vi.setSystemTime(new Date(SECOND_FETCH))
+      stubFeeds({ qiita: [{ ...ARTICLE, published: undefined }] })
       const [first] = await selectArticles({ db })
       expect(first).toMatchObject({
         publishedAt: new Date("2026-12-01T00:00:00.000Z"),
@@ -802,12 +754,10 @@ describe("importArticles", () => {
     // 著者と投稿日時を同時に追加すると、updated_at の判定からどちらかの条件が欠落しても、もう一方の条件で通過してしまうため、個別に確認する
     it("以前になかった著者が追加されたら、著者と updated_at を更新する", async () => {
       // Arrange
-      prepareFetch({
-        time: FIRST_FETCH,
-        qiita: [{ ...ARTICLE, authors: undefined }],
-      })
+      stubFeeds({ qiita: [{ ...ARTICLE, authors: undefined }] })
       await importArticles({ db })
-      prepareFetch({ time: SECOND_FETCH, qiita: [ARTICLE] })
+      vi.setSystemTime(new Date(SECOND_FETCH))
+      stubFeeds({ qiita: [ARTICLE] })
       const [first] = await selectArticles({ db })
       expect(first).toMatchObject({
         author: null,
@@ -830,12 +780,10 @@ describe("importArticles", () => {
 
     it("以前になかった投稿日時が追加されたら、投稿日時と updated_at を更新する", async () => {
       // Arrange
-      prepareFetch({
-        time: FIRST_FETCH,
-        qiita: [{ ...ARTICLE, published: undefined }],
-      })
+      stubFeeds({ qiita: [{ ...ARTICLE, published: undefined }] })
       await importArticles({ db })
-      prepareFetch({ time: SECOND_FETCH, qiita: [ARTICLE] })
+      vi.setSystemTime(new Date(SECOND_FETCH))
+      stubFeeds({ qiita: [ARTICLE] })
       const [first] = await selectArticles({ db })
       expect(first).toMatchObject({
         publishedAt: null,
@@ -860,8 +808,7 @@ describe("importArticles", () => {
   describe("URL の重複", () => {
     it("同じフィードの中で utm_* を除去すると同じ URL になる記事は、後に出現した方を 1 件だけ保存する", async () => {
       // Arrange
-      prepareFetch({
-        time: "2026-12-13T00:00:00.000Z",
+      stubFeeds({
         qiita: [
           { url: `${ARTICLE.url}?utm_source=a`, title: "前の記事" },
           { url: `${ARTICLE.url}?utm_source=b`, title: "後の記事" },
@@ -881,15 +828,10 @@ describe("importArticles", () => {
     it("取得先をまたいで URL が重複したら、取得先は先に保存したものを維持し、内容を更新する", async () => {
       // Arrange
       // 取得先の順番は確定していないため、1 回目は Qiita だけ、2 回目は Zenn だけにその URL を追加する
-      prepareFetch({
-        time: "2026-12-13T00:00:00.000Z",
-        qiita: [{ url: ARTICLE.url, title: "Qiita のタイトル" }],
-      })
+      stubFeeds({ qiita: [{ url: ARTICLE.url, title: "Qiita のタイトル" }] })
       await importArticles({ db })
-      prepareFetch({
-        time: "2026-12-13T12:00:00.000Z",
-        zenn: [{ url: ARTICLE.url, title: "Zenn のタイトル" }],
-      })
+      vi.setSystemTime(new Date(SECOND_FETCH))
+      stubFeeds({ zenn: [{ url: ARTICLE.url, title: "Zenn のタイトル" }] })
 
       // Act
       await importArticles({ db })
@@ -907,20 +849,19 @@ describe("importArticles", () => {
     // 取得先の順番は確定していないため、先に処理された取得先が失敗しても処理を継続することを、失敗させる取得先を変更した 2 ケースで確認する
     it("Qiita の取得で失敗しても Zenn の記事は保存し、最後に qiita をエラーで通知する", async () => {
       // Arrange
-      vi.setSystemTime(new Date("2026-12-13T00:00:00.000Z"))
       const requests = stubFeeds({
         qiita: [ARTICLE],
         zenn: [ZENN_ARTICLE],
         failing: "qiita",
       })
 
-      // Act & Assert
-      // 実行を Act に分割すると、そこで await せずに Promise を保持することになり、await を省略しない規則から逸脱するため、ここだけ 1 文に集約する
-      await expect(importArticles({ db })).rejects.toThrow(
-        failureMessage({ slugs: ["qiita"] }),
+      // Act
+      const error = await importArticles({ db }).catch(
+        (error: unknown) => error,
       )
 
       // Assert
+      expect(error).toEqual(new Error(failureMessage({ slugs: ["qiita"] })))
       expect(requests.map((request) => request.url).toSorted()).toEqual([
         QIITA_FEED_URL,
         ZENN_FEED_URL,
@@ -930,19 +871,19 @@ describe("importArticles", () => {
 
     it("Zenn の取得で失敗しても Qiita の記事は保存し、最後に zenn をエラーで通知する", async () => {
       // Arrange
-      vi.setSystemTime(new Date("2026-12-13T00:00:00.000Z"))
       const requests = stubFeeds({
         qiita: [ARTICLE],
         zenn: [ZENN_ARTICLE],
         failing: "zenn",
       })
 
-      // Act & Assert
-      await expect(importArticles({ db })).rejects.toThrow(
-        failureMessage({ slugs: ["zenn"] }),
+      // Act
+      const error = await importArticles({ db }).catch(
+        (error: unknown) => error,
       )
 
       // Assert
+      expect(error).toEqual(new Error(failureMessage({ slugs: ["zenn"] })))
       expect(requests.map((request) => request.url).toSorted()).toEqual([
         QIITA_FEED_URL,
         ZENN_FEED_URL,
@@ -952,23 +893,21 @@ describe("importArticles", () => {
 
     it("最初の取得先で fetch 自体が失敗しても、次の取得先は保存し、最後に最初の取得先をエラーで通知する", async () => {
       // Arrange
-      vi.setSystemTime(new Date("2026-12-13T00:00:00.000Z"))
       const requests = stubFeeds({
         qiita: [ARTICLE],
         zenn: [ZENN_ARTICLE],
         firstFailure: "network-error",
       })
 
-      // Act & Assert
-      // どちらが最初に呼び出されるかは実行するまで不明なため、期待するメッセージは失敗した後に呼び出された順から組み立てる
-      await expect(importArticles({ db })).rejects.toSatisfy(
-        (error: unknown) =>
-          error instanceof Error &&
-          error.message ===
-            failureMessage({ slugs: [slugOf({ requests, index: 0 })] }),
+      // Act
+      const error = await importArticles({ db }).catch(
+        (error: unknown) => error,
       )
 
       // Assert
+      expect(error).toEqual(
+        new Error(failureMessage({ slugs: [slugOf({ requests, index: 0 })] })),
+      )
       expect(requests).toHaveLength(2)
       expect(await selectUrls({ db })).toEqual(
         SAVED_URLS[slugOf({ requests, index: 1 })],
@@ -977,22 +916,21 @@ describe("importArticles", () => {
 
     it("最初の取得先のフィードが破損していても、次の取得先は保存し、最後に最初の取得先をエラーで通知する", async () => {
       // Arrange
-      vi.setSystemTime(new Date("2026-12-13T00:00:00.000Z"))
       const requests = stubFeeds({
         qiita: [ARTICLE],
         zenn: [ZENN_ARTICLE],
         firstFailure: { body: "not XML" },
       })
 
-      // Act & Assert
-      await expect(importArticles({ db })).rejects.toSatisfy(
-        (error: unknown) =>
-          error instanceof Error &&
-          error.message ===
-            failureMessage({ slugs: [slugOf({ requests, index: 0 })] }),
+      // Act
+      const error = await importArticles({ db }).catch(
+        (error: unknown) => error,
       )
 
       // Assert
+      expect(error).toEqual(
+        new Error(failureMessage({ slugs: [slugOf({ requests, index: 0 })] })),
+      )
       expect(requests).toHaveLength(2)
       expect(await selectUrls({ db })).toEqual(
         SAVED_URLS[slugOf({ requests, index: 1 })],
@@ -1001,7 +939,6 @@ describe("importArticles", () => {
 
     it("最初の取得先の記事がすべて除外されたら、次の取得先は保存し、最後に最初の取得先をエラーで通知する", async () => {
       // Arrange
-      vi.setSystemTime(new Date("2026-12-13T00:00:00.000Z"))
       const requests = stubFeeds({
         qiita: [ARTICLE],
         zenn: [ZENN_ARTICLE],
@@ -1012,15 +949,15 @@ describe("importArticles", () => {
         },
       })
 
-      // Act & Assert
-      await expect(importArticles({ db })).rejects.toSatisfy(
-        (error: unknown) =>
-          error instanceof Error &&
-          error.message ===
-            failureMessage({ slugs: [slugOf({ requests, index: 0 })] }),
+      // Act
+      const error = await importArticles({ db }).catch(
+        (error: unknown) => error,
       )
 
       // Assert
+      expect(error).toEqual(
+        new Error(failureMessage({ slugs: [slugOf({ requests, index: 0 })] })),
+      )
       const slug = slugOf({ requests, index: 0 })
       expect(vi.mocked(console.warn).mock.calls).toEqual([
         [`${slug}: 2 件を除外しました（URL がない: 2 件）`],
@@ -1042,7 +979,7 @@ describe("importArticles", () => {
 
     it("フィードに記事がない取得先は、0 件の成功とする", async () => {
       // Arrange
-      prepareFetch({ time: "2026-12-13T00:00:00.000Z", qiita: [], zenn: [] })
+      stubFeeds({ qiita: [], zenn: [] })
 
       // Act
       await importArticles({ db })
@@ -1057,18 +994,16 @@ describe("importArticles", () => {
 
     it("DB への保存に失敗しても、除外した件数を出力する", async () => {
       // Arrange
-      prepareFetch({
-        time: "2026-12-13T00:00:00.000Z",
-        qiita: [ARTICLE, { title: "URL なし" }],
-      })
+      stubFeeds({ qiita: [ARTICLE, { title: "URL なし" }] })
       await db.run(sql`drop table articles`)
 
-      // Act & Assert
-      await expect(importArticles({ db })).rejects.toThrow(
-        failureMessage({ slugs: ["qiita"] }),
+      // Act
+      const error = await importArticles({ db }).catch(
+        (error: unknown) => error,
       )
 
       // Assert
+      expect(error).toEqual(new Error(failureMessage({ slugs: ["qiita"] })))
       expect(vi.mocked(console.warn).mock.calls).toEqual([
         ["qiita: 1 件を除外しました（URL がない: 1 件）"],
       ])
@@ -1076,7 +1011,6 @@ describe("importArticles", () => {
 
     it("最初の取得先がタイムアウトしても、次の取得先は保存し、最後に最初の取得先をエラーで通知する", async () => {
       // Arrange
-      vi.setSystemTime(new Date("2026-12-13T00:00:00.000Z"))
       // 実際に 30 秒待機しないよう、最初の呼び出しの分だけ中断済みの信号を返却する
       const timeoutSignals: AbortSignal[] = []
       const timeout = vi
@@ -1092,15 +1026,15 @@ describe("importArticles", () => {
       // 失敗は中断済みの信号を受信したことだけで発生させるため、firstFailure は使用しない
       const requests = stubFeeds({ qiita: [ARTICLE], zenn: [ZENN_ARTICLE] })
 
-      // Act & Assert
-      await expect(importArticles({ db })).rejects.toSatisfy(
-        (error: unknown) =>
-          error instanceof Error &&
-          error.message ===
-            failureMessage({ slugs: [slugOf({ requests, index: 0 })] }),
+      // Act
+      const error = await importArticles({ db }).catch(
+        (error: unknown) => error,
       )
 
       // Assert
+      expect(error).toEqual(
+        new Error(failureMessage({ slugs: [slugOf({ requests, index: 0 })] })),
+      )
       expect(timeout.mock.calls).toEqual([[30_000], [30_000]])
       expect(requests).toHaveLength(2)
       expect(requests[0]?.signal).toBe(timeoutSignals[0])
@@ -1112,7 +1046,6 @@ describe("importArticles", () => {
 
     it("両方の取得先が失敗したら、最後のエラーに両方の取得先を処理した順に列挙する", async () => {
       // Arrange
-      vi.setSystemTime(new Date("2026-12-13T00:00:00.000Z"))
       // 現在は取得先が Qiita、Zenn の順に処理され、名前順と同一になる。
       // 名前順に並び替える誤りを検知できるよう、Qiita を再登録して末尾に移動し、名前順と異なる順で処理されるようにする
       const [qiita] = await db
@@ -1137,20 +1070,22 @@ describe("importArticles", () => {
         },
       })
 
-      // Act & Assert
-      await expect(importArticles({ db })).rejects.toSatisfy(
-        (error: unknown) =>
-          error instanceof Error &&
-          error.message ===
-            failureMessage({
-              slugs: [
-                slugOf({ requests, index: 0 }),
-                slugOf({ requests, index: 1 }),
-              ],
-            }),
+      // Act
+      const error = await importArticles({ db }).catch(
+        (error: unknown) => error,
       )
 
       // Assert
+      expect(error).toEqual(
+        new Error(
+          failureMessage({
+            slugs: [
+              slugOf({ requests, index: 0 }),
+              slugOf({ requests, index: 1 }),
+            ],
+          }),
+        ),
+      )
       // 名前順と異なる順で処理されたことを確認しておかないと、名前順に並び替える誤りがあっても上記の確認を通過してしまう
       expect(requests.map((request) => request.url)).toEqual([
         ZENN_FEED_URL,

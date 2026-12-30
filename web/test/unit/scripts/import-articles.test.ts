@@ -1,10 +1,10 @@
-import { migrate } from "drizzle-orm/libsql/migrator"
 import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { createDb } from "../../../server/database/client.ts"
+import type { Db } from "../../../server/database/client.ts"
 import { articles } from "../../../server/database/schema/articles.ts"
+import { createMigratedDb } from "../../support/create-migrated-db.ts"
 
 const FEED = `<?xml version="1.0" encoding="UTF-8"?>
 <rss version="2.0">
@@ -20,19 +20,13 @@ const FEED = `<?xml version="1.0" encoding="UTF-8"?>
 describe("記事の取り込みのスクリプト", () => {
   let directory: string
   let databaseUrl: string
-  let db: ReturnType<typeof createDb>
+  let db: Db
 
   beforeEach(async () => {
     // スクリプトは独自に接続を作成し、:memory: では内容を共有できないため、一時的なファイルの DB を使用する
     directory = await mkdtemp(join(tmpdir(), "blue-thunder-unit-"))
     databaseUrl = `file:${join(directory, "db.sqlite")}`
-    db = createDb({ url: databaseUrl, authToken: undefined })
-    await migrate(db, {
-      migrationsFolder: join(
-        import.meta.dirname,
-        "../../../server/database/migrations",
-      ),
-    })
+    db = await createMigratedDb({ url: databaseUrl })
     // 保存した件数のログでテストの出力が埋まらないようにする
     vi.spyOn(console, "log").mockImplementation(() => {})
   })

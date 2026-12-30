@@ -1,13 +1,11 @@
 import { sql } from "drizzle-orm"
-import { migrate } from "drizzle-orm/libsql/migrator"
 import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { createDb } from "../../../server/database/client.ts"
+import type { Db } from "../../../server/database/client.ts"
 import { articles } from "../../../server/database/schema/articles.ts"
 import { sources } from "../../../server/database/schema/sources.ts"
-
-type Db = ReturnType<typeof createDb>
+import { createMigratedDb } from "../../support/create-migrated-db.ts"
 
 type ArticleSeed = {
   slug?: "qiita" | "zenn"
@@ -23,13 +21,7 @@ export const ARTICLE_ORIGIN = "https://example.com"
 export const createArticlesDb = async () => {
   const directory = await mkdtemp(join(tmpdir(), "blue-thunder-e2e-"))
   const databaseUrl = `file:${join(directory, "db.sqlite")}`
-  const db = createDb({ url: databaseUrl, authToken: undefined })
-  await migrate(db, {
-    migrationsFolder: join(
-      import.meta.dirname,
-      "../../../server/database/migrations",
-    ),
-  })
+  const db = await createMigratedDb({ url: databaseUrl })
 
   const removeDb = async () => {
     db.$client.close()

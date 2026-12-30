@@ -1,6 +1,6 @@
 import { parseFeed } from "@rowanmanning/feed-parser"
 import { sql } from "drizzle-orm"
-import type { LibSQLDatabase } from "drizzle-orm/libsql"
+import type { Db } from "../database/client.ts"
 import { articles } from "../database/schema/articles.ts"
 import { sources } from "../database/schema/sources.ts"
 
@@ -24,11 +24,9 @@ const isTrackingParam = ({ param }: { param: string }) => {
   }
 }
 
-/**
- * URL のクエリから utm_* のパラメーターを除外した文字列を返す。
- * クエリがある場合は、引数の URL オブジェクトの search に除去後の値を代入する。
- */
+/** URL のクエリから utm_* のパラメーターを除外した文字列を返す。 */
 const removeTrackingParams = ({ url }: { url: URL }) => {
+  // search に代入すると末尾の「?」も除去され、保存する URL が変化するため、クエリがない場合は代入せずに返す
   if (url.search === "") {
     return url.toString()
   }
@@ -37,13 +35,14 @@ const removeTrackingParams = ({ url }: { url: URL }) => {
     .slice(1)
     .split("&")
     .filter((param) => !isTrackingParam({ param }))
-  url.search = params.length > 0 ? `?${params.join("&")}` : ""
-  return url.toString()
+  const cleanedUrl = new URL(url)
+  cleanedUrl.search = params.length > 0 ? `?${params.join("&")}` : ""
+  return cleanedUrl.toString()
 }
 
 /**
  * フィードを取得し、パース結果とリダイレクト後の URL を返す。
- * HTTP のエラーとタイムアウトでは例外を送出する。
+ * 取得またはパースに失敗した場合は例外を送出する。
  */
 const fetchFeed = async ({ source }: { source: Source }) => {
   const response = await fetch(source.feedUrl, {
@@ -52,7 +51,7 @@ const fetchFeed = async ({ source }: { source: Source }) => {
   if (!response.ok) {
     throw new Error(`HTTP ${response.status}`)
   }
-  // 項目の相対 URL はリダイレクト後の URL を基準に解決するため、パース結果と併せて返す
+  // パーサーが解決できない相対 URL の基準に使用するため、リダイレクト後の URL も返す
   return { feed: parseFeed(await response.text()), baseUrl: response.url }
 }
 
@@ -102,8 +101,8 @@ const buildArticleRow = ({
 }
 
 /**
- * フィードの項目を articles の行に変換し、除外した項目の理由別の件数と併せて返す。
- * utm_* の除去後の URL が同一の項目は1行に集約する。
+ * フィードの項目を articles の行に変換し、除外した項目の理由と併せて返す。
+ * utm_* の除去後の URL が同一の項目は、後の項目を採用して 1 行に集約する。
  */
 const buildArticleRows = ({
   source,
@@ -118,17 +117,16 @@ const buildArticleRows = ({
 }) => {
   // utm_* を除外すると同一の URL になる項目があっても、1 回の INSERT で同一の行を 2 回更新しないよう URL で重複を排除する
   const rows = new Map<string, ArticleInsert>()
-  const exclusionCounts = new Map<string, number>()
+  const exclusionReasons: string[] = []
   for (const item of feed.items) {
     const result = buildArticleRow({ source, item, baseUrl, fetchedAt })
     if ("row" in result) {
       rows.set(result.row.url, result.row)
     } else {
-      const count = exclusionCounts.get(result.exclusionReason) ?? 0
-      exclusionCounts.set(result.exclusionReason, count + 1)
+      exclusionReasons.push(result.exclusionReason)
     }
   }
-  return { rows: [...rows.values()], exclusionCounts }
+  return { rows: [...rows.values()], exclusionReasons }
 }
 
 /**
@@ -137,32 +135,33 @@ const buildArticleRows = ({
  */
 const logExclusions = ({
   source,
-  exclusionCounts,
+  exclusionReasons,
 }: {
   source: Source
-  exclusionCounts: Map<string, number>
+  exclusionReasons: string[]
 }) => {
-  if (exclusionCounts.size === 0) {
+  if (exclusionReasons.length === 0) {
     return
   }
-  const total = [...exclusionCounts.values()].reduce((sum, n) => sum + n, 0)
-  const details = [...exclusionCounts]
-    .map(([reason, count]) => `${reason}: ${count} 件`)
+  const details = [...Map.groupBy(exclusionReasons, (reason) => reason)]
+    .map(([reason, group]) => `${reason}: ${group.length} 件`)
     .join("、")
-  console.warn(`${source.slug}: ${total} 件を除外しました（${details}）`)
+  console.warn(
+    `${source.slug}: ${exclusionReasons.length} 件を除外しました（${details}）`,
+  )
 }
 
-/** 記事の行を URL をキーに追加または更新し、受け取った行数を返す。 */
+/** 記事の行を URL をキーに追加または更新する。 */
 const saveArticles = async ({
   db,
   rows,
 }: {
-  db: LibSQLDatabase
+  db: Db
   rows: ArticleInsert[]
 }) => {
   // 空の配列では INSERT 文を作成できないため、DB を操作せずに終了する
   if (rows.length === 0) {
-    return 0
+    return
   }
 
   // excluded.<列名> は SQL に直接記述するため、DB 側の snake_case の列名を使用する
@@ -187,8 +186,36 @@ const saveArticles = async ({
         end`,
       },
     })
+}
 
-  return rows.length
+/**
+ * 1 つの取得先のフィードを取得し、記事を DB に保存する。
+ * フィードの項目がすべて除外された場合は例外を送出する。
+ */
+const importSource = async ({
+  db,
+  source,
+  fetchedAt,
+}: {
+  db: Db
+  source: Source
+  fetchedAt: Date
+}) => {
+  const { feed, baseUrl } = await fetchFeed({ source })
+  const { rows, exclusionReasons } = buildArticleRows({
+    source,
+    feed,
+    baseUrl,
+    fetchedAt,
+  })
+  // 保存に失敗しても除外した件数を確認できるよう、保存より前に出力する
+  logExclusions({ source, exclusionReasons })
+  // 全項目の除外はフィードの形式の変更などが疑われるため、0 件の成功とせずに失敗として通知する
+  if (feed.items.length > 0 && rows.length === 0) {
+    throw new Error("フィードの項目がすべて除外されました")
+  }
+  await saveArticles({ db, rows })
+  console.log(`${source.slug}: ${rows.length} 件を保存しました`)
 }
 
 /**
@@ -197,30 +224,15 @@ const saveArticles = async ({
  *
  * GitHub Actions からも実行するため、Nuxt の useDb() ではなく DB の接続を引数で受け取る。
  */
-export const importArticles = async ({ db }: { db: LibSQLDatabase }) => {
-  // 現在の人気記事は取得先ごとの最新の last_fetched_at で判別するため、1 回の取得では全記事に同一の日時を設定する
-  // 列は秒単位で保存されるため、比較に誤差が生じないよう事前に秒単位へ切り捨てる
-  const fetchedAt = new Date(Math.floor(Date.now() / 1000) * 1000)
+export const importArticles = async ({ db }: { db: Db }) => {
+  // 同じ回に取得した記事を last_fetched_at で判別できるよう、1 回の取得では全記事に同一の日時を設定する
+  const fetchedAt = new Date()
   const failedSources: string[] = []
 
   for (const source of await db.select().from(sources)) {
     // 1 つの取得先で失敗しても、他の取得先の処理は継続する
     try {
-      const { feed, baseUrl } = await fetchFeed({ source })
-      const { rows, exclusionCounts } = buildArticleRows({
-        source,
-        feed,
-        baseUrl,
-        fetchedAt,
-      })
-      // 保存に失敗しても除外した件数を確認できるよう、保存より前に出力する
-      logExclusions({ source, exclusionCounts })
-      // 全項目の除外はフィードの形式の変更などが疑われるため、0 件の成功とせずに失敗として通知する
-      if (feed.items.length > 0 && rows.length === 0) {
-        throw new Error("フィードの項目がすべて除外されました")
-      }
-      const count = await saveArticles({ db, rows })
-      console.log(`${source.slug}: ${count} 件を保存しました`)
+      await importSource({ db, source, fetchedAt })
     } catch (error) {
       // 1 回にまとめるとエラーが見出しと同じ行に続くため、2 回に分けて改行する
       console.error(`${source.slug}: 取得に失敗しました`)

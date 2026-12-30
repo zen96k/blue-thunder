@@ -1,12 +1,11 @@
-import { migrate } from "drizzle-orm/libsql/migrator"
-import { join } from "node:path"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import { listArticles } from "../../../../server/articles/list-articles.ts"
-import { createDb } from "../../../../server/database/client.ts"
+import type { Db } from "../../../../server/database/client.ts"
 import { articles } from "../../../../server/database/schema/articles.ts"
 import { sources } from "../../../../server/database/schema/sources.ts"
+import { createMigratedDb } from "../../../support/create-migrated-db.ts"
 
-let db: ReturnType<typeof createDb>
+let db: Db
 
 type ArticleSeed = {
   slug?: string
@@ -57,13 +56,7 @@ const listTitles = async ({ page }: { page: unknown }) =>
 
 describe("listArticles", () => {
   beforeEach(async () => {
-    db = createDb({ url: ":memory:", authToken: undefined })
-    await migrate(db, {
-      migrationsFolder: join(
-        import.meta.dirname,
-        "../../../../server/database/migrations",
-      ),
-    })
+    db = await createMigratedDb({ url: ":memory:" })
   })
 
   afterEach(() => {
@@ -249,8 +242,8 @@ describe("listArticles", () => {
     })
 
     it("小数のページ番号は、1 ページ目として扱う", async () => {
-      // Act
-      const result = await listArticles({ db, page: "1.5" })
+      // Act: 数値に変換すると、存在する 2 ページ目になる
+      const result = await listArticles({ db, page: "2.0" })
 
       // Assert
       expect(result.page).toBe(1)
