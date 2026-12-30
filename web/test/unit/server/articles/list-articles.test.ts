@@ -42,7 +42,8 @@ const insertArticles = async ({ seeds }: { seeds: ArticleSeed[] }) => {
   }
 }
 
-// 投稿日時が 1 日ずつ古くなる記事を count 件作成する。タイトルの番号が新しい順の位置と一致する
+// 投稿日時が 1 日ずつ古くなる記事を count 件作成する。
+// タイトルの番号が新しい順の位置と一致する
 const buildDatedSeeds = ({ count }: { count: number }) =>
   Array.from({ length: count }, (_, index) => ({
     title: `記事 ${index + 1}`,
@@ -289,9 +290,170 @@ describe("listArticles", () => {
     })
   })
 
+  describe("件数の扱い", () => {
+    beforeEach(async () => {
+      await insertArticles({ seeds: buildDatedSeeds({ count: 130 }) })
+    })
+
+    it("20 件を指定すると、20 件を返す", async () => {
+      // Act
+      const result = await listArticles({ db, page: "1", pageSize: "20" })
+
+      // Assert
+      expect(result.pageSize).toBe(20)
+      expect(result.articles).toHaveLength(20)
+    })
+
+    it("50 件を指定すると、50 件を返す", async () => {
+      // Act
+      const result = await listArticles({ db, page: "1", pageSize: "50" })
+
+      // Assert
+      expect(result.pageSize).toBe(50)
+      expect(result.articles).toHaveLength(50)
+    })
+
+    it("100 件を指定すると、100 件を返す", async () => {
+      // Act
+      const result = await listArticles({ db, page: "1", pageSize: "100" })
+
+      // Assert
+      expect(result.pageSize).toBe(100)
+      expect(result.articles).toHaveLength(100)
+    })
+
+    it("全ページを通じて、新しい順で重複と欠落なく返す", async () => {
+      // Act
+      const pages = [
+        await listArticles({ db, page: "1", pageSize: "50" }),
+        await listArticles({ db, page: "2", pageSize: "50" }),
+        await listArticles({ db, page: "3", pageSize: "50" }),
+      ]
+
+      // Assert
+      expect(pages.map((result) => result.articles.length)).toEqual([
+        50, 50, 30,
+      ])
+      expect(
+        pages.flatMap((result) =>
+          result.articles.map((article) => article.title),
+        ),
+      ).toEqual(Array.from({ length: 130 }, (_, index) => `記事 ${index + 1}`))
+    })
+
+    it("件数に応じた最後のページを超えるページ番号は、件数を適用した 1 ページ目として扱う", async () => {
+      // Act: 20 件ずつの場合は 4 ページ目が存在する
+      const result = await listArticles({ db, page: "4", pageSize: "50" })
+
+      // Assert
+      expect(result.page).toBe(1)
+      expect(result.pageSize).toBe(50)
+      expect(result.articles[0]?.title).toBe("記事 1")
+    })
+
+    it("ページ番号が不正でも、有効な件数は適用する", async () => {
+      // Act
+      const result = await listArticles({ db, page: "0", pageSize: "50" })
+
+      // Assert
+      expect(result.page).toBe(1)
+      expect(result.pageSize).toBe(50)
+      expect(result.articles).toHaveLength(50)
+    })
+
+    it("件数が不正でも、有効なページ番号は適用する", async () => {
+      // Act
+      const result = await listArticles({ db, page: "2", pageSize: "30" })
+
+      // Assert
+      expect(result.page).toBe(2)
+      expect(result.pageSize).toBe(20)
+      expect(result.articles[0]?.title).toBe("記事 21")
+    })
+
+    it("件数がなければ、20 件として扱う", async () => {
+      // Act
+      const result = await listArticles({ db, page: "1", pageSize: undefined })
+
+      // Assert
+      expect(result.pageSize).toBe(20)
+      expect(result.articles).toHaveLength(20)
+    })
+
+    it("0 件の指定は、20 件として扱う", async () => {
+      // Act
+      const result = await listArticles({ db, page: "1", pageSize: "0" })
+
+      // Assert
+      expect(result.pageSize).toBe(20)
+    })
+
+    it("負の件数は、20 件として扱う", async () => {
+      // Act
+      const result = await listArticles({ db, page: "1", pageSize: "-20" })
+
+      // Assert
+      expect(result.pageSize).toBe(20)
+    })
+
+    it("選択肢にない件数は、20 件として扱う", async () => {
+      // Act
+      const result = await listArticles({ db, page: "1", pageSize: "30" })
+
+      // Assert
+      expect(result.pageSize).toBe(20)
+      expect(result.articles).toHaveLength(20)
+    })
+
+    it("数字でない件数は、20 件として扱う", async () => {
+      // Act
+      const result = await listArticles({ db, page: "1", pageSize: "abc" })
+
+      // Assert
+      expect(result.pageSize).toBe(20)
+    })
+
+    it("先頭に 0 が付いた件数は、20 件として扱う", async () => {
+      // Act
+      const result = await listArticles({ db, page: "1", pageSize: "050" })
+
+      // Assert
+      expect(result.pageSize).toBe(20)
+    })
+
+    it("小数の表記の件数は、20 件として扱う", async () => {
+      // Act: 既定の件数と区別できるよう、50 件を指定する
+      const result = await listArticles({ db, page: "1", pageSize: "50.0" })
+
+      // Assert
+      expect(result.pageSize).toBe(20)
+    })
+
+    it("空文字の件数は、20 件として扱う", async () => {
+      // Act
+      const result = await listArticles({ db, page: "1", pageSize: "" })
+
+      // Assert
+      expect(result.pageSize).toBe(20)
+    })
+
+    it("件数が複数指定されたら、20 件として扱う", async () => {
+      // Act: ?pageSize=50&pageSize=50 のクエリは配列になる
+      const result = await listArticles({
+        db,
+        page: "1",
+        pageSize: ["50", "50"],
+      })
+
+      // Assert
+      expect(result.pageSize).toBe(20)
+    })
+  })
+
   describe("取得先による絞り込み", () => {
     beforeEach(async () => {
-      // Qiita が 21 件、Zenn が 1 件。Zenn の記事は最も新しい
+      // Qiita が 21 件、Zenn が 1 件。
+      // Zenn の記事は最も新しい
       await insertArticles({
         seeds: [
           ...buildDatedSeeds({ count: 21 }),
@@ -469,6 +631,17 @@ describe("listArticles", () => {
         total: 0,
         articles: [],
       })
+    })
+
+    it("件数を指定すると、件数を適用したまま空の一覧を返す", async () => {
+      // Act
+      const result = await listArticles({ db, page: "1", pageSize: "50" })
+
+      // Assert
+      expect(result.page).toBe(1)
+      expect(result.pageSize).toBe(50)
+      expect(result.total).toBe(0)
+      expect(result.articles).toEqual([])
     })
 
     it("絞り込んだ取得先に記事がなければ、取得先を適用したまま空の一覧を返す", async () => {
