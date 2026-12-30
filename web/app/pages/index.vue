@@ -60,10 +60,11 @@
       />
 
       <ul class="divide-y divide-default">
+        <!-- wrap-break-word では長い著者名が折り返されず、画面が横方向にスクロールするため、wrap-anywhere を指定する -->
         <li
           v-for="article in data.articles"
           :key="article.id"
-          class="py-4"
+          class="py-4 wrap-anywhere"
         >
           <div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
             <UBadge
