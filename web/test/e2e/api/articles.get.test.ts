@@ -2,6 +2,8 @@ import { $fetch } from "@nuxt/test-utils/e2e"
 import { describe, expect, it } from "vitest"
 import {
   buildDatedSeeds,
+  buildSeedsOfEachSource,
+  buildSourceTitles,
   buildTitles,
   insertArticles,
 } from "../support/articles-db.ts"
@@ -11,6 +13,7 @@ type ArticlesResponse = {
   source: string | null
   sources: { slug: string; name: string }[]
   page: number
+  pageSize: number
   total: number
   articles: { title: string }[]
 }
@@ -57,5 +60,26 @@ describe("記事の API", () => {
     expect(response.articles.map((article) => article.title)).toEqual([
       "Zenn の記事",
     ])
+  })
+
+  it("件数を指定すると、取得先とページ番号と併せて適用する", async () => {
+    // Arrange
+    await insertArticles({
+      db,
+      seeds: buildSeedsOfEachSource({ qiitaCount: 87, zennCount: 43 }),
+    })
+
+    // Act
+    const response = await $fetch<ArticlesResponse>(
+      "/api/articles?source=qiita&page=2&pageSize=50",
+    )
+
+    // Assert
+    expect(response.page).toBe(2)
+    expect(response.pageSize).toBe(50)
+    expect(response.total).toBe(87)
+    expect(response.articles.map((article) => article.title)).toEqual(
+      buildSourceTitles({ name: "Qiita", from: 51, to: 87 }),
+    )
   })
 })

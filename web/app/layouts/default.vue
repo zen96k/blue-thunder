@@ -1,6 +1,9 @@
 <template>
   <div class="flex min-h-dvh flex-col">
-    <!-- 画面が 1 つのみのため、メニューを開くボタンは表示しない。UHeader は既定で画面の上端に固定されるため、static を指定して固定を解除する -->
+    <!--
+      画面が 1 つのみのため、メニューを開くボタンは表示しない。
+      UHeader は既定で画面の上端に固定されるため、static を指定して固定を解除する
+    -->
     <UHeader
       class="static"
       title="blue-thunder"
@@ -19,7 +22,10 @@
         />
       </template>
       <template #right>
-        <!-- UColorModeButton はシステムを選択できないため、UColorModeSelect をアイコンのみで表示する。aria-label では選択中のテーマ名が読み上げられないため、aria-labelledby で「テーマ」と選択欄自身の文字の両方を参照する -->
+        <!--
+          UColorModeButton はシステムを選択できないため、UColorModeSelect をアイコンのみで表示する。
+          aria-label では選択中のテーマ名が読み上げられないため、aria-labelledby で「テーマ」と選択欄自身の文字の両方を参照する
+        -->
         <span
           id="theme-label"
           class="sr-only"
@@ -46,7 +52,10 @@
     <main class="flex-1">
       <slot />
     </main>
-    <!-- 狭い画面では、UFooter の既定の余白によってフッターの上下の余白がヘッダーより広くなる。ヘッダーと統一するため、left と center の余白を 0 にする -->
+    <!--
+      狭い画面では、UFooter の既定の余白によってフッターの上下の余白がヘッダーより広くなる。
+      ヘッダーと統一するため、left と center の余白を 0 にする
+    -->
     <UFooter
       class="border-t border-default"
       :ui="{ container: 'py-4', left: 'mt-0', center: 'mt-0' }"

@@ -1,10 +1,12 @@
 // PostToolUse フックで、Codex の検証が「指摘なし」で終了したら、検証した返答を「そのまま送る」指示と共に Claude に渡す
 // 指摘なしの後に Claude が言い回しを整えて送信し、Stop フック（require-codex-verify.js）に阻止されることが続いたため。
 // Stop フックで阻止しても、整えた文は既に画面に表示されているため、送信前に検証した文を提示して再調整を防止する
-// （表示の前に阻止したり書き換えたりできるフックはない。MessageDisplay は表示を行のまとまりごとに置換するのみで、文全体を比較できない）
+// 表示の前に阻止したり書き換えたりできるフックはない。
+// MessageDisplay は表示を行のまとまりごとに置換するのみで、文全体を比較できない
 const fs = require('fs')
 
-// Codex を task で起動したコマンドの形。require-codex-verify.js と同じ形のみを許容する
+// Codex を task で起動したコマンドの形。
+// require-codex-verify.js と同じ形のみを許容する
 // （どこかに codex-companion.mjs を含むだけのコマンドを、検証と混同しないため）
 const SAFE_PATH = '[\\w./][\\w./-]*'
 const CODEX_TASK_FIRST_LINE = new RegExp(`^(cd ${SAFE_PATH} && )?(timeout \\d+ )?node ${SAFE_PATH}/codex-companion\\.mjs task( --fresh)?( --model [\\w.-]+)?( --effort [\\w-]+)? "\\$\\(cat <<'(\\w+)'$`)
@@ -12,7 +14,8 @@ const CODEX_TASK_LAST_LINE = /^\)" 2>&1$/
 // 結論は、ターンの終わりの行より後の最後の空でない行のみで判断する（Codex が引用した結論の形の行と混同しないため）
 const CODEX_TURN_FINISHED_LINE = /^\[codex\] Turn complet/
 const CODEX_CONCLUSION = /^(?:指摘件数: ?(\d+)|指摘なし)\s*$/
-// 結果の末尾にハーネスが追加する行（Codex の出力ではない）。require-codex-verify.js と同じく除外して結論を読み取る
+// 結果の末尾にハーネスが追加する行（Codex の出力ではない）。
+// require-codex-verify.js と同じく除外して結論を読み取る
 const HARNESS_TRAILER_LINE = /^Shell cwd was reset to /
 const REPLY_START = '【返答ここから】'
 const REPLY_END = '【返答ここまで】'
@@ -45,7 +48,8 @@ function agreed(text) {
   return Boolean(match) && (match[1] === undefined || Number(match[1]) === 0)
 }
 
-// 印だけの行のあいだ（最初の開始の行から最後の終わりの行まで）。Stop フックが比較する範囲と統一する
+// 印だけの行のあいだ（最初の開始の行から最後の終わりの行まで）。
+// Stop フックが比較する範囲と統一する
 function verifiedReplyOf(prompt) {
   const lines = prompt.split('\n')
   const start = lines.findIndex(line => line.trim() === REPLY_START)
@@ -65,7 +69,8 @@ function main() {
 
   const rule = '言い回しを整えたり、箇条書きに直したり、前置きや「Codex で検証した」などを足したりしないでください（足した文は検証されておらず、Stop フックに止められても、その文はもう画面に出ています）。'
   const withBody = `Codex の検証は「指摘なし」でした。ユーザーへの返答は、下の印のあいだの文をそのまま送ってください。${rule}\n〔送る返答ここから〕\n${reply}\n〔送る返答ここまで〕`
-  // 上限を超える場合は文を添付しない。途中で切断した文に「そのまま送る」を付けると、切断された文を送信させてしまうため
+  // 上限を超える場合は文を添付しない。
+  // 途中で切断した文に「そのまま送る」を付けると、切断された文を送信させてしまうため
   const additionalContext = withBody.length <= CONTEXT_MAX_CHARS
     ? withBody
     : `Codex の検証は「指摘なし」でした。ユーザーへの返答は、いま呼んだ Codex の依頼文の${REPLY_START}〜${REPLY_END}のあいだの文をそのまま送ってください（長いのでここには添えていません）。${rule}`

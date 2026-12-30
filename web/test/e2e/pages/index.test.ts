@@ -3,6 +3,8 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import {
   ARTICLE_ORIGIN,
   buildDatedSeeds,
+  buildSeedsOfEachSource,
+  buildSourceTitles,
   buildTitles,
   deleteArticles,
   hideArticlesTable,
@@ -66,34 +68,26 @@ describe("ホーム画面", () => {
     await waitForSelectedSource({ name })
   }
 
-  // Qiita を 25 件、Zenn を 20 件保存する。タイトルの番号は、取得先ごとの新しい順の位置と一致する
-  const insertArticlesOfEachSource = async () => {
-    await insertArticles({
-      db,
-      seeds: [
-        ...buildDatedSeeds({ count: 25 }).map((seed) => ({
-          ...seed,
-          slug: "qiita" as const,
-          title: `Qiita の${seed.title}`,
-        })),
-        ...buildDatedSeeds({ count: 20 }).map((seed) => ({
-          ...seed,
-          slug: "zenn" as const,
-          title: `Zenn の${seed.title}`,
-        })),
-      ],
-    })
+  const getPageSizeSelect = () =>
+    page.getByRole("combobox", { name: "表示件数" })
+
+  // 選択中の件数の表示は記事の取得後に更新されるため、記事の一覧の切り替わりの待機にも使用する
+  const waitForSelectedPageSize = async ({ label }: { label: string }) => {
+    await getPageSizeSelect().getByText(label, { exact: true }).waitFor()
   }
 
-  const buildSourceTitles = ({
-    name,
-    from,
-    to,
-  }: {
-    name: string
-    from: number
-    to: number
-  }) => buildTitles({ from, to }).map((title) => `${name} の${title}`)
+  const clickPageSize = async ({ label }: { label: string }) => {
+    await getPageSizeSelect().click()
+    await page.getByRole("option", { name: label, exact: true }).click()
+  }
+
+  const selectPageSize = async ({ label }: { label: string }) => {
+    await clickPageSize({ label })
+    await waitForSelectedPageSize({ label })
+  }
+
+  const readPageWidth = async () =>
+    await page.evaluate("document.documentElement.scrollWidth")
 
   const readSourceColor = async ({ sourceName }: { sourceName: string }) =>
     await page
@@ -396,6 +390,18 @@ describe("ホーム画面", () => {
       expect(await getHomeLink().isVisible()).toBe(true)
     })
 
+    it("URL に件数だけがあれば、「ホームに戻る」を表示し、表示件数の選択を表示せず、URL を変更しない", async () => {
+      // Act
+      page = await openPage({ path: "/?pageSize=50" })
+
+      // Assert
+      expect(await isErrorVisible()).toBe(true)
+      expect(await getHomeLink().isVisible()).toBe(true)
+      expect(await getRetryButton().isVisible()).toBe(true)
+      expect(await getPageSizeSelect().count()).toBe(0)
+      expect(page.url()).toBe(url("/?pageSize=50"))
+    })
+
     it("一覧の表示後に、選択した取得先の記事を取得できなければ、一覧の代わりにエラーと「ホームに戻る」を表示し、URL の取得先を維持する", async () => {
       // Arrange
       await restoreArticlesTable({ db })
@@ -413,9 +419,9 @@ describe("ホーム画面", () => {
       expect(page.url()).toBe(url("/?source=zenn"))
     })
 
-    it("取得できる状態で「ホームに戻る」を選択すると、画面を再読み込みせずに、全ての取得先の 1 ページ目を表示する", async () => {
+    it("取得できる状態で「ホームに戻る」を選択すると、画面を再読み込みせずに、全ての取得先の 1 ページ目を 20 件ずつ表示する", async () => {
       // Arrange: 再読み込みで失われる値を設定する
-      page = await openPage({ path: "/?source=zenn&page=2" })
+      page = await openPage({ path: "/?source=zenn&page=2&pageSize=50" })
       await page.evaluate("window.isNotReloaded = true")
       await restoreArticlesTable({ db })
 
@@ -424,6 +430,7 @@ describe("ホーム画面", () => {
 
       // Assert
       await waitForSelectedSource({ name: "全て" })
+      await waitForSelectedPageSize({ label: "20件" })
       await waitForCurrentPage({ page, pageNumber: 1 })
       expect(await listTitles({ page })).toEqual(
         buildTitles({ from: 1, to: 20 }),
@@ -461,26 +468,7 @@ describe("ホーム画面", () => {
       expect(await isErrorVisible()).toBe(false)
     })
 
-    it("再試行しても取得できなければ、エラーの表示を継続する", async () => {
-      // Arrange
-      page = await openPage({ path: "/" })
-
-      // Act
-      await Promise.all([
-        page.waitForResponse((response) =>
-          response.url().startsWith(url("/api/articles")),
-        ),
-        getRetryButton().click(),
-      ])
-
-      // Assert: 取得中はボタンが無効になるため、有効に戻るまで待機する
-      await page
-        .getByRole("button", { name: "再試行", exact: true, disabled: false })
-        .waitFor()
-      expect(await isErrorVisible()).toBe(true)
-    })
-
-    it("再試行しても取得できない場合に、自動で再送しない", async () => {
+    it("再試行しても取得できなければ、自動で再送せず、エラーの表示を継続する", async () => {
       // Arrange
       page = await openPage({ path: "/" })
       const requestUrls: string[] = []
@@ -503,12 +491,16 @@ describe("ホーム画面", () => {
         .getByRole("button", { name: "再試行", exact: true, disabled: false })
         .waitFor()
       expect(requestUrls).toHaveLength(1)
+      expect(await isErrorVisible()).toBe(true)
     })
   })
 
   describe("取得先の選択", () => {
     beforeEach(async () => {
-      await insertArticlesOfEachSource()
+      await insertArticles({
+        db,
+        seeds: buildSeedsOfEachSource({ qiitaCount: 25, zennCount: 20 }),
+      })
     })
 
     it("「全て」と全ての取得先を、登録順に表示する", async () => {
@@ -636,21 +628,6 @@ describe("ホーム画面", () => {
       expect(await getPageThree().count()).toBe(0)
     })
 
-    it("再読み込みすると、URL の取得先の記事を表示する", async () => {
-      // Arrange
-      page = await openPage({ path: "/" })
-      await selectSource({ name: "Zenn" })
-
-      // Act
-      await page.reload()
-
-      // Assert
-      await waitForSelectedSource({ name: "Zenn" })
-      expect(await listTitles({ page })).toEqual(
-        buildSourceTitles({ name: "Zenn", from: 1, to: 20 }),
-      )
-    })
-
     it("ブラウザの戻る操作で、取得先を変更する前の記事を表示する", async () => {
       // Arrange
       page = await openPage({ path: "/?source=qiita" })
@@ -712,9 +689,335 @@ describe("ホーム画面", () => {
     })
   })
 
+  describe("表示件数の選択", () => {
+    // ページ番号は現在のページの前後だけが表示されるため、右端の「最後のページ」のリンク先からページ数を取得する
+    const readPageCount = async () => {
+      const href = await getPagination({ page, position: "上" })
+        .getByRole("link")
+        .last()
+        .getAttribute("href")
+      return Number(new URL(href!, url("/")).searchParams.get("page"))
+    }
+
+    beforeEach(async () => {
+      await insertArticles({
+        db,
+        seeds: buildSeedsOfEachSource({ qiitaCount: 87, zennCount: 43 }),
+      })
+    })
+
+    it("URL に件数がなければ、「20件」を選択した状態にし、20 件ずつ表示する", async () => {
+      // Act
+      page = await openPage({ path: "/" })
+
+      // Assert
+      expect(await getPageSizeSelect().innerText()).toBe("20件")
+      expect(await listTitles({ page })).toHaveLength(20)
+      expect(await readPageCount()).toBe(7)
+    })
+
+    it("「20件」「50件」「100件」だけを選択肢とし、表示中の件数を選択した状態にする", async () => {
+      // Arrange
+      page = await openPage({ path: "/" })
+
+      // Act
+      await getPageSizeSelect().click()
+
+      // Assert
+      await page.getByRole("option").first().waitFor()
+      expect(await page.getByRole("option").allInnerTexts()).toEqual([
+        "20件",
+        "50件",
+        "100件",
+      ])
+      expect(
+        await page.getByRole("option", { selected: true }).allInnerTexts(),
+      ).toEqual(["20件"])
+    })
+
+    it("件数を続けて変更すると、その都度、件数・ページ数・URL を変更する", async () => {
+      // Arrange
+      page = await openPage({ path: "/" })
+
+      // Act, Assert: 50 件
+      await selectPageSize({ label: "50件" })
+      expect(await listTitles({ page })).toHaveLength(50)
+      expect(await readPageCount()).toBe(3)
+      expect(page.url()).toBe(url("/?pageSize=50"))
+
+      // Act, Assert: 100 件
+      await selectPageSize({ label: "100件" })
+      expect(await listTitles({ page })).toHaveLength(100)
+      expect(await readPageCount()).toBe(2)
+      expect(page.url()).toBe(url("/?pageSize=100"))
+    })
+
+    it("2 ページ目で件数を変更すると、取得先を維持し、1 ページ目を表示する", async () => {
+      // Arrange: ページ番号が誤って残った場合に検知できるよう、50 件ずつでも存在するページを指定する
+      page = await openPage({ path: "/?source=qiita&page=2&pageSize=20" })
+
+      // Act
+      await selectPageSize({ label: "50件" })
+
+      // Assert
+      await waitForCurrentPage({ page, pageNumber: 1 })
+      expect(await listSelectedSources()).toEqual(["Qiita"])
+      expect(await listTitles({ page })).toEqual(
+        buildSourceTitles({ name: "Qiita", from: 1, to: 50 }),
+      )
+      expect(page.url()).toBe(url("/?source=qiita&pageSize=50"))
+    })
+
+    it("3 ページ目で選択中の件数を再度選択すると、取得先を維持し、1 ページ目を表示する", async () => {
+      // Arrange
+      page = await openPage({ path: "/?source=qiita&page=3&pageSize=20" })
+
+      // Act
+      await clickPageSize({ label: "20件" })
+
+      // Assert
+      await waitForCurrentPage({ page, pageNumber: 1 })
+      expect(await listSelectedSources()).toEqual(["Qiita"])
+      expect(await listTitles({ page })).toEqual(
+        buildSourceTitles({ name: "Qiita", from: 1, to: 20 }),
+      )
+      expect(page.url()).toBe(url("/?source=qiita&pageSize=20"))
+    })
+
+    it("URL に件数がない状態で「20件」を選択すると、URL に件数を含め、ページを切り替えても維持する", async () => {
+      // Arrange
+      page = await openPage({ path: "/" })
+
+      // Act, Assert: 件数の選択
+      await clickPageSize({ label: "20件" })
+      await page.waitForURL(url("/?pageSize=20"))
+
+      // Act, Assert: ページの切り替え
+      await clickPageNumber({ pageNumber: 2 })
+      expect(page.url()).toBe(url("/?page=2&pageSize=20"))
+    })
+
+    it("URL に件数がなければ、ページや取得先を切り替えても、URL に件数を追加しない", async () => {
+      // Arrange
+      page = await openPage({ path: "/" })
+
+      // Act, Assert: ページの切り替え
+      await clickPageNumber({ pageNumber: 2 })
+      expect(page.url()).toBe(url("/?page=2"))
+
+      // Act, Assert: 取得先の切り替え
+      await selectSource({ name: "Zenn" })
+      expect(page.url()).toBe(url("/?source=zenn"))
+    })
+
+    it("ページや取得先を切り替えても、選択した件数を維持する", async () => {
+      // Arrange
+      page = await openPage({ path: "/?source=qiita&pageSize=50" })
+
+      // Act, Assert: ページの切り替え
+      await clickPageNumber({ pageNumber: 2 })
+      expect(await getPageSizeSelect().innerText()).toBe("50件")
+      expect(await listTitles({ page })).toEqual(
+        buildSourceTitles({ name: "Qiita", from: 51, to: 87 }),
+      )
+      expect(page.url()).toBe(url("/?source=qiita&page=2&pageSize=50"))
+
+      // Act, Assert: 取得先の切り替え
+      await selectSource({ name: "Zenn" })
+      expect(await getPageSizeSelect().innerText()).toBe("50件")
+      expect(await listTitles({ page })).toEqual(
+        buildSourceTitles({ name: "Zenn", from: 1, to: 43 }),
+      )
+      expect(page.url()).toBe(url("/?source=zenn&pageSize=50"))
+    })
+
+    it("1 ページ目で件数を変更すると、画面の先頭に移動する", async () => {
+      // Arrange: 表示件数の選択が画面に表示される範囲で、先頭以外の位置までスクロールする
+      page = await openPage({ path: "/" })
+      await getPageSizeSelect().evaluate((element) => {
+        element.scrollIntoView({ block: "start" })
+      })
+      expect(await readScrollTop()).toBeGreaterThan(0)
+
+      // Act
+      await selectPageSize({ label: "50件" })
+
+      // Assert
+      await expect.poll(readScrollTop).toBe(0)
+    })
+
+    it("再読み込みすると、URL の取得先・ページ番号・件数の記事を表示する", async () => {
+      // Arrange
+      page = await openPage({ path: "/?source=qiita&page=2&pageSize=50" })
+
+      // Act
+      await page.reload()
+
+      // Assert
+      await waitForSelectedSource({ name: "Qiita" })
+      await waitForSelectedPageSize({ label: "50件" })
+      await waitForCurrentPage({ page, pageNumber: 2 })
+      expect(await listTitles({ page })).toEqual(
+        buildSourceTitles({ name: "Qiita", from: 51, to: 87 }),
+      )
+    })
+
+    it("ブラウザの戻る操作で、件数を変更する前の件数とページを表示する", async () => {
+      // Arrange
+      page = await openPage({ path: "/?source=qiita&page=3&pageSize=20" })
+      await selectPageSize({ label: "50件" })
+
+      // Act
+      await page.goBack()
+
+      // Assert
+      await waitForSelectedPageSize({ label: "20件" })
+      await waitForCurrentPage({ page, pageNumber: 3 })
+      expect(await listTitles({ page })).toEqual(
+        buildSourceTitles({ name: "Qiita", from: 41, to: 60 }),
+      )
+      expect(page.url()).toBe(url("/?source=qiita&page=3&pageSize=20"))
+    })
+
+    it("取得が完了するまで、選択中の件数・ページ番号・一覧を前の表示のまま維持する", async () => {
+      // Arrange: 記事の API の応答を、確認が終わるまで保留する
+      page = await openPage({ path: "/?page=3" })
+      const previousTitles = await listTitles({ page })
+      const { promise: released, resolve: release } =
+        Promise.withResolvers<null>()
+      await page.route("**/api/articles**", async (route) => {
+        await released
+        await route.continue()
+      })
+
+      // Act
+      await Promise.all([
+        page.waitForRequest((request) =>
+          request.url().startsWith(url("/api/articles")),
+        ),
+        clickPageSize({ label: "50件" }),
+      ])
+
+      // Assert
+      await waitForSelectedPageSize({ label: "20件" })
+      await waitForCurrentPage({ page, pageNumber: 3 })
+      expect(await listTitles({ page })).toEqual(previousTitles)
+      release(null)
+      await waitForSelectedPageSize({ label: "50件" })
+      await waitForCurrentPage({ page, pageNumber: 1 })
+      expect(await listTitles({ page })).toHaveLength(50)
+    })
+
+    it("件数を変更した記事の取得が完了する前に取得先を切り替えても、変更後の件数を維持する", async () => {
+      // Arrange: 記事の API の応答を、取得先を切り替えるまで保留する
+      page = await openPage({ path: "/?pageSize=20" })
+      const { promise: released, resolve: release } =
+        Promise.withResolvers<null>()
+      await page.route("**/api/articles**", async (route) => {
+        await released
+        await route.continue()
+      })
+      await clickPageSize({ label: "50件" })
+      await page.waitForURL(url("/?pageSize=50"))
+
+      // Act
+      await getSourceLink({ name: "Zenn" }).click()
+      await page.waitForURL(url("/?source=zenn&pageSize=50"))
+      release(null)
+
+      // Assert
+      await waitForSelectedSource({ name: "Zenn" })
+      await waitForSelectedPageSize({ label: "50件" })
+      expect(await listTitles({ page })).toEqual(
+        buildSourceTitles({ name: "Zenn", from: 1, to: 43 }),
+      )
+    })
+
+    it("記事がなくても件数を選択でき、取得先を切り替えても維持する", async () => {
+      // Arrange
+      await deleteArticles({ db })
+      page = await openPage({ path: "/" })
+
+      // Act, Assert: 件数の選択
+      await selectPageSize({ label: "50件" })
+      expect(await page.getByText("記事がありません").isVisible()).toBe(true)
+      expect(page.url()).toBe(url("/?pageSize=50"))
+
+      // Act, Assert: 取得先の切り替え
+      await selectSource({ name: "Zenn" })
+      expect(await page.getByText("記事がありません").isVisible()).toBe(true)
+      expect(await getPageSizeSelect().innerText()).toBe("50件")
+      expect(page.url()).toBe(url("/?source=zenn&pageSize=50"))
+    })
+
+    // 見出しと同じ行で、取得先の右側かつ一覧の右端に位置することを確認する
+    const expectSelectAtRightEnd = async () => {
+      const heading = await page
+        .getByRole("heading", { name: "記事一覧" })
+        .boundingBox()
+      const source = await getSourceSelector().boundingBox()
+      const select = await getPageSizeSelect().boundingBox()
+      const list = await page
+        .getByRole("list")
+        .filter({ has: page.getByRole("listitem") })
+        .boundingBox()
+      expect(select!.y).toBeLessThan(heading!.y + heading!.height)
+      expect(heading!.y).toBeLessThan(select!.y + select!.height)
+      expect(source!.x + source!.width).toBeLessThanOrEqual(select!.x)
+      expect(select!.x + select!.width).toBeCloseTo(list!.x + list!.width, 0)
+    }
+
+    it("広い画面では、見出しと同じ行の右端に表示する", async () => {
+      // Arrange
+      page = await openPage({ path: "/" })
+
+      // Act
+      await page.setViewportSize({ width: 1100, height: 800 })
+
+      // Assert
+      await expectSelectAtRightEnd()
+    })
+
+    it("幅 390px の画面では、見出しと同じ行の右端に表示する", async () => {
+      // Arrange
+      page = await openPage({ path: "/" })
+
+      // Act
+      await page.setViewportSize({ width: 390, height: 844 })
+
+      // Assert
+      await expectSelectAtRightEnd()
+    })
+
+    it("幅 320px の画面では、見出しの下に取得先と並べて表示し、横方向にスクロールせずに選択できる", async () => {
+      // Arrange
+      page = await openPage({ path: "/" })
+      await page.setViewportSize({ width: 320, height: 568 })
+
+      // Act
+      await selectPageSize({ label: "50件" })
+
+      // Assert
+      const heading = await page
+        .getByRole("heading", { name: "記事一覧" })
+        .boundingBox()
+      const source = await getSourceSelector().boundingBox()
+      const select = await getPageSizeSelect().boundingBox()
+      expect(heading!.y + heading!.height).toBeLessThanOrEqual(source!.y)
+      expect(source!.x + source!.width).toBeLessThanOrEqual(select!.x)
+      expect(select!.y).toBeLessThan(source!.y + source!.height)
+      expect(source!.y).toBeLessThan(select!.y + select!.height)
+      expect(await readPageWidth()).toBe(320)
+      expect(await listTitles({ page })).toHaveLength(50)
+    })
+  })
+
   describe("URL の不正な指定", () => {
     beforeEach(async () => {
-      await insertArticlesOfEachSource()
+      await insertArticles({
+        db,
+        seeds: buildSeedsOfEachSource({ qiitaCount: 25, zennCount: 20 }),
+      })
     })
 
     it("取得先が不正であれば、「全て」を選択した状態にし、URL から取得先を除く", async () => {
@@ -778,6 +1081,54 @@ describe("ホーム画面", () => {
       expect(page.url()).toBe(url("/?source=qiita"))
     })
 
+    it("件数だけが不正であれば、取得先とページ番号を維持し、URL から件数を除く", async () => {
+      // Act
+      page = await openPage({ path: "/?source=qiita&page=2&pageSize=30" })
+
+      // Assert
+      await waitForCurrentPage({ page, pageNumber: 2 })
+      expect(await getPageSizeSelect().innerText()).toBe("20件")
+      expect(page.url()).toBe(url("/?source=qiita&page=2"))
+    })
+
+    it("ページ番号が件数に応じた範囲外であれば、件数を維持し、URL からページ番号を除く", async () => {
+      // Act: 20 件ずつの場合は 2 ページ目が存在する
+      page = await openPage({ path: "/?source=qiita&page=2&pageSize=50" })
+
+      // Assert
+      expect(await getPageSizeSelect().innerText()).toBe("50件")
+      expect(await listTitles({ page })).toEqual(
+        buildSourceTitles({ name: "Qiita", from: 1, to: 25 }),
+      )
+      expect(page.url()).toBe(url("/?source=qiita&pageSize=50"))
+    })
+
+    it("全ての指定が不正であれば、全ての指定を URL から除く", async () => {
+      // Act
+      page = await openPage({ path: "/?source=unknown&page=0&pageSize=abc" })
+
+      // Assert
+      await waitForCurrentPage({ page, pageNumber: 1 })
+      expect(await listSelectedSources()).toEqual(["全て"])
+      expect(await getPageSizeSelect().innerText()).toBe("20件")
+      expect(page.url()).toBe(url("/"))
+    })
+
+    it("記事がない場合も、不正な指定だけを URL から除く", async () => {
+      // Arrange
+      await deleteArticles({ db })
+
+      // Act: このアプリで使用しない指定も維持することを確認するため、utm_source を付ける
+      page = await openPage({
+        path: "/?source=zenn&page=0&pageSize=30&utm_source=test",
+      })
+
+      // Assert
+      expect(await listSelectedSources()).toEqual(["Zenn"])
+      expect(await getPageSizeSelect().innerText()).toBe("20件")
+      expect(page.url()).toBe(url("/?utm_source=test&source=zenn"))
+    })
+
     it("サーバーが 302 で転送する", async () => {
       // Arrange
       page = await openPage({ path: "/" })
@@ -794,18 +1145,15 @@ describe("ホーム画面", () => {
 
     it("有効な指定だけであれば、URL を変更しない", async () => {
       // Act: 02 は 2 ページ目として有効とする
-      page = await openPage({ path: "/?source=qiita&page=02" })
+      page = await openPage({ path: "/?source=qiita&page=02&pageSize=20" })
 
       // Assert
       await waitForCurrentPage({ page, pageNumber: 2 })
-      expect(page.url()).toBe(url("/?source=qiita&page=02"))
+      expect(page.url()).toBe(url("/?source=qiita&page=02&pageSize=20"))
     })
   })
 
   describe("スマートフォンの幅", () => {
-    const readPageWidth = async () =>
-      await page.evaluate("document.documentElement.scrollWidth")
-
     it("ページ番号が 3 桁の場合に、横方向にスクロールせずに表示する", async () => {
       // Arrange
       await insertArticles({ db, seeds: buildDatedSeeds({ count: 2500 }) })
@@ -869,21 +1217,6 @@ describe("ホーム画面", () => {
       expect(new URL(page.url()).searchParams.get("page")).toBe("2")
     })
 
-    it("上のページ番号を選択すると、画面の先頭に移動する", async () => {
-      // Arrange: 上のページ番号が画面に表示される範囲で、先頭以外の位置までスクロールする
-      page = await openPage({ path: "/" })
-      await getPagination({ page, position: "上" }).evaluate((element) => {
-        element.scrollIntoView({ block: "start" })
-      })
-      expect(await readScrollTop()).toBeGreaterThan(0)
-
-      // Act
-      await clickPageNumber({ pageNumber: 2, position: "上" })
-
-      // Assert
-      await expect.poll(readScrollTop).toBe(0)
-    })
-
     it("下のページ番号を選択すると、画面の先頭に移動する", async () => {
       // Arrange
       page = await openPage({ path: "/" })
@@ -895,21 +1228,6 @@ describe("ホーム画面", () => {
 
       // Assert
       await expect.poll(readScrollTop).toBe(0)
-    })
-
-    it("再読み込みすると、URL のページ番号の記事を表示する", async () => {
-      // Arrange
-      page = await openPage({ path: "/" })
-      await clickPageNumber({ pageNumber: 2 })
-
-      // Act
-      await page.reload()
-
-      // Assert
-      await waitForCurrentPage({ page, pageNumber: 2 })
-      expect(await listTitles({ page })).toEqual(
-        buildTitles({ from: 21, to: 40 }),
-      )
     })
 
     it("ブラウザの戻る操作で、ページ番号を選択する前のページを表示する", async () => {
@@ -925,30 +1243,6 @@ describe("ホーム画面", () => {
       expect(await listTitles({ page })).toEqual(
         buildTitles({ from: 41, to: 45 }),
       )
-    })
-
-    it("URL のページ番号が数字でなければ、1 ページ目を表示し、URL からページ番号を除く", async () => {
-      // Act
-      page = await openPage({ path: "/?page=abc" })
-
-      // Assert
-      await waitForCurrentPage({ page, pageNumber: 1 })
-      expect(await listTitles({ page })).toEqual(
-        buildTitles({ from: 1, to: 20 }),
-      )
-      expect(page.url()).toBe(url("/"))
-    })
-
-    it("URL のページ番号が範囲外であれば、1 ページ目を表示し、URL からページ番号を除く", async () => {
-      // Act
-      page = await openPage({ path: "/?page=4" })
-
-      // Assert
-      await waitForCurrentPage({ page, pageNumber: 1 })
-      expect(await listTitles({ page })).toEqual(
-        buildTitles({ from: 1, to: 20 }),
-      )
-      expect(page.url()).toBe(url("/"))
     })
   })
 })

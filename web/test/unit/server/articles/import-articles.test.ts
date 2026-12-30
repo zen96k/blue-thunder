@@ -7,7 +7,8 @@ import { createDb } from "../../../../server/database/client.ts"
 import { articles } from "../../../../server/database/schema/articles.ts"
 import { sources } from "../../../../server/database/schema/sources.ts"
 
-// マイグレーション 0001_seed_sources.sql で登録される取得先のフィード。取得処理が DB の取得先から URL を読み込む処理まで通すため、取得先は DB に追加せずマイグレーションのものを使用する
+// マイグレーション 0001_seed_sources.sql で登録される取得先のフィード。
+// 取得処理が DB の取得先から URL を読み込む処理まで通すため、取得先は DB に追加せずマイグレーションのものを使用する
 const QIITA_FEED_URL = "https://qiita.com/popular-items/feed.atom"
 const ZENN_FEED_URL = "https://zenn.dev/feed"
 const SLUGS: Record<string, string> = {
@@ -91,7 +92,8 @@ const feedResponse = ({
   status?: number
 }) => {
   const response = new Response(body, { status })
-  // 取得処理は記事の URL を response.url を基準に解決する。new Response() では空文字になるため、取得先の URL を設定する
+  // 取得処理は記事の URL を response.url を基準に解決する。
+  // new Response() では空文字になるため、取得先の URL を設定する
   Object.defineProperty(response, "url", { value: url })
   return response
 }
@@ -103,13 +105,15 @@ type FeedStub = {
   responseUrl?: string
 }
 
-// 最初に呼び出された取得先だけに返す失敗。取得先の順番は確定していないため、失敗させる取得先を固定すると、失敗の後に処理を継続するかを確認できない場合がある
+// 最初に呼び出された取得先だけに返す失敗。
+// 取得先の順番は確定していないため、失敗させる取得先を固定すると、失敗の後に処理を継続するかを確認できない場合がある
 type FirstFailure = "network-error" | { status?: number; body?: string }
 
 type Request = { url: string; signal: AbortSignal | null | undefined }
 
 // 取得先の順番は確定していないため、呼び出された順ではなく URL で応答を振り分ける
-// 取得処理は 1 つの取得先の失敗を捕捉して処理を継続するため、想定外の URL の例外だけでは検知できない場合がある。呼び出された URL と信号を返却してテストで確認する
+// 取得処理は 1 つの取得先の失敗を捕捉して処理を継続するため、想定外の URL の例外だけでは検知できない場合がある。
+// 呼び出された URL と信号を返却してテストで確認する
 const stubFetch = ({
   feeds,
   firstFailure,
@@ -140,7 +144,8 @@ const stubFetch = ({
   return requests
 }
 
-// failing に指定した取得先は、記事を含むフィードを返却しつつ HTTP 500 とする。本文が空の場合はパーサーも失敗し、ステータスの判定を除外しても検知できないため
+// failing に指定した取得先は、記事を含むフィードを返却しつつ HTTP 500 とする。
+// 本文が空の場合はパーサーも失敗し、ステータスの判定を除外しても検知できないため
 const stubFeeds = ({
   qiita = [],
   zenn = [],
@@ -215,7 +220,8 @@ const SAVED_URLS: Record<string, string[]> = {
   zenn: ["https://zenn.dev/bob/articles/1"],
 }
 
-// index 番目に呼び出された取得先の slug。取得先の順番は確定していないため、期待値は呼び出された順から組み立てる
+// index 番目に呼び出された取得先の slug。
+// 取得先の順番は確定していないため、期待値は呼び出された順から組み立てる
 const slugOf = ({
   requests,
   index,
@@ -1107,8 +1113,8 @@ describe("importArticles", () => {
     it("両方の取得先が失敗したら、最後のエラーに両方の取得先を処理した順に列挙する", async () => {
       // Arrange
       vi.setSystemTime(new Date("2026-12-13T00:00:00.000Z"))
-      // 現在は取得先が Qiita、Zenn の順に処理され、名前順と同一になる。名前順に並び替える誤りを検知できるよう、
-      // Qiita を再登録して末尾に移動し、名前順と異なる順で処理されるようにする
+      // 現在は取得先が Qiita、Zenn の順に処理され、名前順と同一になる。
+      // 名前順に並び替える誤りを検知できるよう、Qiita を再登録して末尾に移動し、名前順と異なる順で処理されるようにする
       const [qiita] = await db
         .delete(sources)
         .where(eq(sources.slug, "qiita"))

@@ -1,6 +1,7 @@
 name: deploy-production
 
-# main に取り込まれた変更のみを本番環境へ反映する。PR や他のブランチではデプロイしない
+# main に取り込まれた変更のみを本番環境へ反映する。
+# PR や他のブランチではデプロイしない
 on:
   push:
     branches: [main]

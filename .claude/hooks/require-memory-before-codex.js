@@ -11,11 +11,12 @@
 const fs = require('fs')
 const path = require('path')
 
-// 検証の決め事のメモリのファイル名。transcript と同じプロジェクトのフォルダの memory/ にあるもののみを数える（別のプロジェクトの同名のファイルと混同しないため）
+// 検証の決め事のメモリのファイル名。
+// transcript と同じプロジェクトのフォルダの memory/ にあるもののみを数える（別のプロジェクトの同名のファイルと混同しないため）
 const MEMORY_FILE_NAME = 'feedback-codex-verify.md'
 
-// Codex を task で呼び出しているか。コマンドの最初の行（Stop フックと同じく前後の空白・空行は除外する）の先頭（前に `cd <パス> &&` や `timeout <秒>` があってもよい）で
-// node から起動するもののみを抽出し、`node "$dir/codex-companion.mjs" task` のように引用符が挟まる形も含める。
+// Codex を task で呼び出しているか。
+// コマンドの最初の行（Stop フックと同じく前後の空白・空行は除外する）の先頭（前に `cd <パス> &&` や `timeout <秒>` があってもよい）で node から起動するもののみを抽出し、`node "$dir/codex-companion.mjs" task` のように引用符が挟まる形も含める。
 // ファイル名はパスの区切りの後から、引用符は対にして、パスにシェルの演算子を含めず、task は空白か行末までで区切る
 // （文字列を表示するだけのコマンドや、ヒアドキュメントの中の文、名前が似た別のファイルやサブコマンド、別のコマンドに分割されたものを、呼び出しと混同しないため）
 const SCRIPT_DIR = '([^\\s\'"`;&|<>()]*\\/)?'
@@ -34,7 +35,8 @@ const MODEL_OPTION = / --model [\w.-]+/
 const SCOPE_PHRASES = ['返答の文だけ', '書いていないことは対象外']
 // メモリの「2回目からは…前回の要修正の指摘・直し方…『指摘が解消したか』と『変えた箇所に新しい誤りがないか』だけを見させる」に準拠する
 const FOLLOW_UP_PHRASES = ['前回の要修正', '指摘が解消したか', '変えた箇所に新しい誤りがないか']
-// Codex の出力の終わり。Stop フックと同じく、ターンの終わりの行より後の、最後の空でない行を結論とみなす
+// Codex の出力の終わり。
+// Stop フックと同じく、ターンの終わりの行より後の、最後の空でない行を結論とみなす
 // 「Turn completed.」のほか「Turn completion inferred …」の行で終了することもある
 const CODEX_TURN_FINISHED_LINE = /^\[codex\] Turn complet/
 const MUST_FIX_COUNT = /^指摘件数: ?(\d+)\s*$/
@@ -64,7 +66,8 @@ function isMemoryRead(item, memoryFile) {
     item.input?.limit == null && item.input?.offset == null
 }
 
-// 人が入力した発言か（ツール結果・フックが挿入したメッセージ・通知・コンパクションの要約は除外する）。Stop フックの isHumanPrompt と同じ判定方法
+// 人が入力した発言か（ツール結果・フックが挿入したメッセージ・通知・コンパクションの要約は除外する）。
+// Stop フックの isHumanPrompt と同じ判定方法
 function isHumanPrompt(entry) {
   if (entry.type !== 'user' || entry.isMeta || entry.isCompactSummary) return false
   if (entry.origin && entry.origin.kind !== 'human') return false
@@ -79,7 +82,8 @@ function resultText(item) {
   return ''
 }
 
-// Codex の出力から、要修正の件数（「指摘件数: N」）を読み取る。結論の形でなければ null
+// Codex の出力から、要修正の件数（「指摘件数: N」）を読み取る。
+// 結論の形でなければ null
 function mustFixCount(text) {
   const lines = text.split('\n')
   let finished = -1
@@ -90,7 +94,8 @@ function mustFixCount(text) {
   return match ? Number(match[1]) : null
 }
 
-// transcript を末尾から1件ずつ judgeEntry に渡し、judgeEntry が null 以外を返したらそれを返す。先頭まで判定がつかなければ atStart を返す
+// transcript を末尾から1件ずつ judgeEntry に渡し、judgeEntry が null 以外を返したらそれを返す。
+// 先頭まで判定がつかなければ atStart を返す
 function scanBackward(transcriptPath, judgeEntry, atStart) {
   const fd = fs.openSync(transcriptPath, 'r')
   const judgeLine = line => {

@@ -13,5 +13,7 @@ export const articles = sqliteTable("articles", {
   publishedAt: integer({ mode: "timestamp" }),
   createdAt: integer({ mode: "timestamp" }).notNull(), // 初めて取得した日時
   updatedAt: integer({ mode: "timestamp" }).notNull(), // タイトルなどが変更された日時
-  lastFetchedAt: integer({ mode: "timestamp" }).notNull(), // 最後に取得した日時。現在の人気記事の判定に使用する
+  // 最後に取得した日時。
+  // 現在の人気記事の判定に使用する
+  lastFetchedAt: integer({ mode: "timestamp" }).notNull(),
 })

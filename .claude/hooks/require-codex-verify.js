@@ -1,51 +1,60 @@
 // Stop フックで、調査した内容を Codex で検証せずに返答を終えようとしたら阻止する
-// 判定：最後のユーザー発言より後に調査に使用するツールの呼び出しがあり、最後の調査の結果が届いた後に Codex の検証を完了していないとき、
-// 最後の検証で Codex がまだ指摘している（Claude と Codex の意見が一致していない）とき、
-// または送信しようとした返答が、最後の検証で依頼文に記載した返答と異なるとき（検証の後に追加した文は検証されていないため）
+// 判定：最後のユーザー発言より後に調査に使用するツールの呼び出しがあり、最後の調査の結果が届いた後に Codex の検証を完了していないとき、最後の検証で Codex がまだ指摘している（Claude と Codex の意見が一致していない）とき、または送信しようとした返答が、最後の検証で依頼文に記載した返答と異なるとき（検証の後に追加した文は検証されていないため）
 // 何も調査せず検証もしていないときは、返答に SKIP_NOTE（未検証の印）があること
 // 例外：直前のユーザー発言（システムが挿入した部分を除く）に「検証不要」があるとき（ユーザーに通知する）
 const fs = require('fs')
 const path = require('path')
 
-// 何も調査しないツール。調査するツールは増加していき列挙すると漏れるため、これ以外は全て調査に数える
+// 何も調査しないツール。
+// 調査するツールは増加していき列挙すると漏れるため、これ以外は全て調査に数える
 // ファイルの編集も、変更した成果物を検証するため調査と同様に数える
 // Workflow は起動時にタスク ID のみを返し、結果は完了通知として届く（通知は調査として扱う）ため、起動のみでは調査として扱わない
 const NON_RESEARCH_TOOL = /^(TodoWrite|AskUserQuestion|EnterPlanMode|ScheduleWakeup|PushNotification|Cron(Create|Delete)|Workflow)$/
 
-// パスやブランチ名に使用できる文字。シェルの構文を挿入できず、オプションと混同しないよう - で始まらないもののみ
+// パスやブランチ名に使用できる文字。
+// シェルの構文を挿入できず、オプションと混同しないよう - で始まらないもののみ
 const SAFE_PATH = '[\\w./][\\w./-]*'
 const SAFE_BRANCH = '[^\\s;&|\\x60$<>()\'"\\\\-][^\\s;&|\\x60$<>()\'"\\\\]*'
 
-// Codex を task で起動したコマンドか。通常の呼び出し方（依頼文をヒアドキュメントで渡す）のみを、コマンド全体の形で許容する
+// Codex を task で起動したコマンドか。
+// 通常の呼び出し方（依頼文をヒアドキュメントで渡す）のみを、コマンド全体の形で許容する
 // （どこかに codex-companion.mjs を含むだけのコマンドや、後ろに別のコマンドを連結したものを、検証と混同しないため）
 const CODEX_TASK_FIRST_LINE = new RegExp(`^(cd ${SAFE_PATH} && )?(timeout \\d+ )?node ${SAFE_PATH}/codex-companion\\.mjs task( --fresh)?( --model [\\w.-]+)?( --effort [\\w-]+)? "\\$\\(cat <<'(\\w+)'$`)
 const CODEX_TASK_LAST_LINE = /^\)" 2>&1$/
-// Codex のターンの終わりを companion が出力した行。結論はこの行より後の、最後の空でない行のみで判断する
+// Codex のターンの終わりを companion が出力した行。
+// 結論はこの行より後の、最後の空でない行のみで判断する
 // （途中の出力や Codex が引用した文に結論の形の行があっても、混同しないため）
 const CODEX_TURN_FINISHED_LINE = /^\[codex\] Turn complet/
 const CODEX_CONCLUSION = /^(?:指摘件数: ?(\d+)|指摘なし)\s*$/
 // 結果の末尾にハーネスが追加する行（Codex の出力ではない）
 const HARNESS_TRAILER_LINE = /^Shell cwd was reset to /
 
-// 依頼文の中で、送信する返答をそのまま記載する区間の印。検証の後に返答を変更していないか比較するため
+// 依頼文の中で、送信する返答をそのまま記載する区間の印。
+// 検証の後に返答を変更していないか比較するため
 const REPLY_START = '【返答ここから】'
 const REPLY_END = '【返答ここまで】'
-// 阻止するときに検証した文を添付する区間の外枠の印。上の印と同一にすると、このメッセージを依頼文に貼り付けたときに外枠を返答の区間と混同するため、別の語にする
+// 阻止するときに検証した文を添付する区間の外枠の印。
+// 上の印と同一にすると、このメッセージを依頼文に貼り付けたときに外枠を返答の区間と混同するため、別の語にする
 const VERIFIED_REPLY_START = '〔検証した返答ここから〕'
 const VERIFIED_REPLY_END = '〔検証した返答ここまで〕'
-// 依頼文で、指摘を「要修正」と「提案」に分類させ、件数を要修正のみにさせたか。言い回しの提案まで数えて検証が終了しなくなるのを防止するため
+// 依頼文で、指摘を「要修正」と「提案」に分類させ、件数を要修正のみにさせたか。
+// 言い回しの提案まで数えて検証が終了しなくなるのを防止するため
 const MUST_FIX_RULE = '要修正'
-// 提案（言い回し・補足）を反映した程度の差異は、再検証せずに許容する。返答のうち検証した文にない文字（空白を除く）の上限
+// 提案（言い回し・補足）を反映した程度の差異は、再検証せずに許容する。
+// 返答のうち検証した文にない文字（空白を除く）の上限
 const UNVERIFIED_CHARS_MIN = 30
 const UNVERIFIED_CHARS_RATIO = 0.1
-// 差異を数える計算の上限（空白を除いた2つの文の文字数の積）。超過したら、同じ行を出現した回数ずつ除外した残りの行同士で数える（それでも超過したら残りの行の文字を全て数える）
+// 差異を数える計算の上限（空白を除いた2つの文の文字数の積）。
+// 超過したら、同じ行を出現した回数ずつ除外した残りの行同士で数える（それでも超過したら残りの行の文字を全て数える）
 const DIFF_MAX_CELLS = 30_000_000
 
-// 何も調査せず検証もしていない返答に記載する印。行頭に配置し、理由を続けたもののみを数える
+// 何も調査せず検証もしていない返答に記載する印。
+// 行頭に配置し、理由を続けたもののみを数える
 const SKIP_NOTE = 'Codex相互検証未実施'
 const SKIP_NOTE_LINE = new RegExp(`^${SKIP_NOTE}: ?\\S`, 'm')
 
-// 何も調査しない git の操作（status・diff・log は変更状況を調査するため数える）。不明なものは調査に数えるため、許可する形を固定で列挙する
+// 何も調査しない git の操作（status・diff・log は変更状況を調査するため数える）。
+// 不明なものは調査に数えるため、許可する形を固定で列挙する
 // 別のコマンドや、ファイルを読み込む・外部コマンドを起動するオプションを挿入できないようにする
 const GIT_PREFIX = `^git( -C ${SAFE_PATH})? `
 const GIT_OPERATION_ONE_LINE = new RegExp(`${GIT_PREFIX}(${[
@@ -64,7 +73,8 @@ const GIT_OPERATION_ONE_LINE = new RegExp(`${GIT_PREFIX}(${[
 // （二重引用符の中は、シェルが展開する $・`・\ と、引用を閉じる " がないもののみ）
 const GIT_COMMIT_FIRST_LINE = new RegExp(`${GIT_PREFIX}commit( -q)? -F - <<'(\\w+)'\\s*$`)
 const GIT_COMMIT_MESSAGE = new RegExp(`${GIT_PREFIX}commit( -q)?( -m ('[^']*'|"[^"$\\x60\\\\]*"))+\\s*$`)
-// 返答の下書きの文体の事前検査（check-reply-style.js）。ヒアドキュメントで単独で実行する形のみを許容する
+// 返答の下書きの文体の事前検査（check-reply-style.js）。
+// ヒアドキュメントで単独で実行する形のみを許容する
 const STYLE_CHECK_FIRST_LINE = new RegExp(`^(?:cd ${SAFE_PATH} && )?node (?:${SAFE_PATH}/)?\\.claude/hooks/check-reply-style\\.js <<'(\\w+)'\\s*$`)
 
 // transcript は非同期に書き込まれ、最新の記録がまだ存在しないことがあるため、送信しようとした返答が記録に出現するまで待機する
@@ -80,7 +90,8 @@ const HUMAN_PROMPTS_TO_READ = 1
 // 最後の発言が見つからなければ判定できないため例外とし、呼び出しが見つからない結果は調査に数える
 const TRANSCRIPT_MAX_SCAN_BYTES = 256 * 1024 * 1024
 
-// 大きすぎて別のファイルに保存された結果。Codex の結論は出力の最後にあり、記録には先頭しか保持されないため、保存先を読み込む
+// 大きすぎて別のファイルに保存された結果。
+// Codex の結論は出力の最後にあり、記録には先頭しか保持されないため、保存先を読み込む
 const PERSISTED_OUTPUT = /^<persisted-output>\n[^\n]*Full output saved to: (\S+)/
 const PERSISTED_MAX_BYTES = 64 * 1024 * 1024
 
@@ -156,7 +167,8 @@ function readTranscript(transcriptPath) {
   return { entries: entries.reverse(), orphanResultIds: pendingResultIds }
 }
 
-// 送信しようとした返答が記録に出現するまで再読み込みする。返答が不明なら、ファイルのサイズが変化しなくなるまで待機する。
+// 送信しようとした返答が記録に出現するまで再読み込みする。
+// 返答が不明なら、ファイルのサイズが変化しなくなるまで待機する。
 // 待機が上限に達しても判定は行う（返答は入力の last_assistant_message で比較するため、不足するのは最後の返答の記録のみのことが多い）
 function readSettledTranscript(transcriptPath, expectedReply) {
   const deadline = Date.now() + TRANSCRIPT_WAIT_MAX_MS
@@ -183,7 +195,8 @@ function isHumanPrompt(entry) {
   return Array.isArray(content) && content.some(item => item.type === 'text') && !content.some(item => item.type === 'tool_result')
 }
 
-// バックグラウンドの作業の完了通知やサブエージェントの報告が届いた記録か。調査の結果として、届いた位置を数える
+// バックグラウンドの作業の完了通知やサブエージェントの報告が届いた記録か。
+// 調査の結果として、届いた位置を数える
 function isNotification(entry) {
   return entry.type === 'user' && Boolean(entry.origin) && entry.origin.kind !== 'human'
 }
@@ -232,7 +245,8 @@ function resultText(result) {
   }
 }
 
-// Codex を task で起動した形のコマンドか（前景かどうかは問わない）。依頼文と共に返す
+// Codex を task で起動した形のコマンドか（前景かどうかは問わない）。
+// 依頼文と共に返す
 function codexCommand(item) {
   if (item.name !== 'Bash') return null
   const command = (item.input?.command || '').trim()
@@ -245,7 +259,8 @@ function codexCommand(item) {
   return { prompt: rest.slice(0, end).join('\n') }
 }
 
-// Codex の結論。ターンの終わりの行より後の、最後の空でない行（ハーネスが追加する行を除く）が結論の形のときのみ返す
+// Codex の結論。
+// ターンの終わりの行より後の、最後の空でない行（ハーネスが追加する行を除く）が結論の形のときのみ返す
 function codexConclusion(text) {
   const lines = text.split('\n')
   let finished = -1
@@ -257,7 +272,8 @@ function codexConclusion(text) {
   return { agreed: match[1] === undefined || Number(match[1]) === 0 }
 }
 
-// Codex の検証として成立した呼び出しの結論。前景で呼び出し、エラーにならず、最後まで結果が返ってきたもののみ
+// Codex の検証として成立した呼び出しの結論。
+// 前景で呼び出し、エラーにならず、最後まで結果が返ってきたもののみ
 // サブエージェント経由の Codex は、起動しただけで結果を待機しないことがあるため、検証として認めない（Bash で呼び出す）
 function codexVerification(item, resultsById) {
   if (item.input?.run_in_background) return null
@@ -266,7 +282,8 @@ function codexVerification(item, resultsById) {
   return codexConclusion(resultText(result))
 }
 
-// 依頼文に記載した返答（印だけの行のあいだ）。最初の開始の行から、最後の終わりの行まで
+// 依頼文に記載した返答（印だけの行のあいだ）。
+// 最初の開始の行から、最後の終わりの行まで
 // （印は行に単独で配置したもののみを数え、返答や依頼文の中で印に言及した文と混同しないため）
 function verifiedReplyOf(prompt) {
   const lines = prompt.split('\n')
@@ -276,7 +293,8 @@ function verifiedReplyOf(prompt) {
   return lines.slice(start + 1, end).join('\n')
 }
 
-// 依頼文のうち、印で挟んだ返答を除外した部分（検証の指示）。返答の中の語を指示と混同しないため
+// 依頼文のうち、印で挟んだ返答を除外した部分（検証の指示）。
+// 返答の中の語を指示と混同しないため
 function instructionOf(prompt) {
   const lines = prompt.split('\n')
   const start = lines.findIndex(line => line.trim() === REPLY_START)
@@ -289,7 +307,8 @@ function normalize(text) {
   return (text || '').replace(/\s+/g, '')
 }
 
-// 共通部分列の長さ。計算が重すぎるときは null
+// 共通部分列の長さ。
+// 計算が重すぎるときは null
 function commonLength(a, b) {
   if (a.length * b.length > DIFF_MAX_CELLS) return null
   let previous = new Uint32Array(b.length + 1)
@@ -303,7 +322,8 @@ function commonLength(a, b) {
   return previous[b.length]
 }
 
-// 返答にあって検証した文にない文字の数。長すぎて文字ごとに比較できないときは、同じ行を除外し、残りの行同士で比較する
+// 返答にあって検証した文にない文字の数。
+// 長すぎて文字ごとに比較できないときは、同じ行を除外し、残りの行同士で比較する
 function countUnverified(verified, reply) {
   const a = normalize(verified)
   const b = normalize(reply)
@@ -326,7 +346,8 @@ function countUnverified(verified, reply) {
   return restB.length - (commonLength(restA, restB) ?? 0)
 }
 
-// 返答が検証した文から逸脱していないか。削除した文は検証しなくてよいため、返答にあって検証した文にない文字のみを数える
+// 返答が検証した文から逸脱していないか。
+// 削除した文は検証しなくてよいため、返答にあって検証した文にない文字のみを数える
 function compareReply(verified, reply) {
   const a = normalize(verified)
   const b = normalize(reply)
@@ -408,8 +429,7 @@ function main(input) {
   let lastResearch = -1
   // 最後まで返ってこなかった Codex の呼び出しの位置
   let lastIncompleteCodex = -1
-  // 1つのメッセージで並行して呼び出した検証は、別々の記録に分割されることがあるため message.id で集約し、
-  // 最初に呼び出した位置で比較し、全てが検証として成立し指摘なしのときのみ一致とみなす
+  // 1つのメッセージで並行して呼び出した検証は、別々の記録に分割されることがあるため message.id で集約し、最初に呼び出した位置で比較し、全てが検証として成立し指摘なしのときのみ一致とみなす
   const verificationGroups = new Map()
   toolUses.forEach(({ item, position, messageId }) => {
     const arrived = resultPositionById.get(item.id) ?? position
@@ -452,7 +472,8 @@ function main(input) {
   results.forEach(({ item, position }) => { if (position > start && orphanResultIds.has(item.tool_use_id)) lastResearch = Math.max(lastResearch, position) })
 
   const incompleteGuide = `最後の Codex の呼び出しが、検証として最後まで返ってきませんでした（エラー・タイムアウト・バックグラウンドで実行・結論の行がない、のどれか）。出力を見て原因を直し、もう一度呼んでください。${HOW_TO_CALL}`
-  // 回数の上限は設けない。要修正の指摘が残ったまま打ち切ると、検証していない判断が返答に残るため
+  // 回数の上限は設けない。
+  // 要修正の指摘が残ったまま打ち切ると、検証していない判断が返答に残るため
   const unresolvedGuide = 'Codex が「指摘なし」と言うまで繰り返してください（回数の上限はありません）。検証を省けるのは、ユーザーが「検証不要」と言ったときだけです。'
 
   // 何も調査せず、検証もしていない
@@ -479,7 +500,8 @@ function main(input) {
   if (lastGroup.agreed) {
     const check = compareReply(lastGroup.verifiedReply, reply)
     if (check.ok) return
-    // 検証した文の全文を添付する。添付しないと、会話の要約の後などに検証した文を取得するため記録を再読することになり、その読み取りが調査に数えられて再検証になるため
+    // 検証した文の全文を添付する。
+    // 添付しないと、会話の要約の後などに検証した文を取得するため記録を再読することになり、その読み取りが調査に数えられて再検証になるため
     return block(input, `送ろうとした返答が、最後に Codex で検証した返答と違います（検証した文にない文字が ${check.unverified} 字、最初に違う箇所：「${check.firstDiff}」）。検証のあとに足した文は検証されていません。足した文も入れて検証し直すか、検証した文に戻してください。提案を反映した程度の違い（${check.allowed} 字まで）は認めます。${HOW_TO_CALL}\n\n検証した文に戻すときは、次の「${VERIFIED_REPLY_START}」と「${VERIFIED_REPLY_END}」のあいだを、言い回しや箇条書きを変えずにそのまま送ってください（記録を読み直す必要はありません）。\n${VERIFIED_REPLY_START}\n${lastGroup.verifiedReply}\n${VERIFIED_REPLY_END}`)
   }
 
