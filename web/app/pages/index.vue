@@ -41,11 +41,13 @@
             閉じている間に出力される空の要素の分だけ余白が増えないよう、div で囲む
           -->
           <div class="flex">
+            <!-- ページ選択のアイコンは CSS の mask で描画され、重ね順の指定がない選択肢より前面に表示されるため、z-10 を指定する -->
             <USelect
               aria-label="表示件数"
               :items="PAGE_SIZE_ITEMS"
               :model-value="data.pageSize"
               :portal="false"
+              :ui="{ content: 'z-10' }"
               @update:model-value="selectPageSize"
             />
           </div>
