@@ -1009,6 +1009,45 @@ describe("importArticles", () => {
       ])
     })
 
+    it("最初の取得先の保存が途中で失敗したら、その取得先の記事は 1 件も保存せず、次の取得先は保存し、最後に最初の取得先をエラーで通知する", async () => {
+      // Arrange
+      const requests = stubFeeds({
+        qiita: [ARTICLE],
+        zenn: [ZENN_ARTICLE],
+        firstFailure: {
+          body: atomFeed({
+            entries: [
+              { url: "https://example.com/items/1", title: "保存できる記事" },
+              { url: "https://example.com/items/2", title: "保存できない記事" },
+            ],
+          }),
+        },
+      })
+      // RAISE(ABORT) では、トランザクションを使用しなくても 1 件目が取り消される。
+      // トランザクションの使用漏れを検知できるよう、1 件目を取り消さない RAISE(FAIL) を使用する
+      await db.run(sql`
+        create trigger fail_second_article before insert on articles
+        when new.url = 'https://example.com/items/2'
+        begin
+          select raise(fail, '保存の失敗');
+        end
+      `)
+
+      // Act
+      const error = await importArticles({ db }).catch(
+        (error: unknown) => error,
+      )
+
+      // Assert
+      expect(error).toEqual(
+        new Error(failureMessage({ slugs: [slugOf({ requests, index: 0 })] })),
+      )
+      expect(requests).toHaveLength(2)
+      expect(await selectUrls({ db })).toEqual(
+        SAVED_URLS[slugOf({ requests, index: 1 })],
+      )
+    })
+
     it("最初の取得先がタイムアウトしても、次の取得先は保存し、最後に最初の取得先をエラーで通知する", async () => {
       // Arrange
       // 実際に 30 秒待機しないよう、最初の呼び出しの分だけ中断済みの信号を返却する

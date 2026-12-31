@@ -164,28 +164,30 @@ const saveArticles = async ({
     return
   }
 
-  // excluded.<列名> は SQL に直接記述するため、DB 側の snake_case の列名を使用する
-  await db
-    .insert(articles)
-    .values(rows)
-    .onConflictDoUpdate({
-      target: articles.url,
-      set: {
-        title: sql`excluded.title`,
-        // フィードから著者や投稿日時が欠落しても、以前に取得した値を保持する
-        author: sql`coalesce(excluded.author, ${articles.author})`,
-        publishedAt: sql`coalesce(excluded.published_at, ${articles.publishedAt})`,
-        lastFetchedAt: sql`excluded.last_fetched_at`,
-        // last_fetched_at は毎回進める必要があるため、setWhere で更新全体を抑止せず、updated_at のみを条件で切り替える
-        updatedAt: sql`case
-          when excluded.title is not ${articles.title}
-            or (excluded.author is not null and excluded.author is not ${articles.author})
-            or (excluded.published_at is not null and excluded.published_at is not ${articles.publishedAt})
-          then excluded.last_fetched_at
-          else ${articles.updatedAt}
-        end`,
-      },
-    })
+  await db.transaction(async (tx) => {
+    // excluded.<列名> は SQL に直接記述するため、DB 側の snake_case の列名を使用する
+    await tx
+      .insert(articles)
+      .values(rows)
+      .onConflictDoUpdate({
+        target: articles.url,
+        set: {
+          title: sql`excluded.title`,
+          // フィードから著者や投稿日時が欠落しても、以前に取得した値を保持する
+          author: sql`coalesce(excluded.author, ${articles.author})`,
+          publishedAt: sql`coalesce(excluded.published_at, ${articles.publishedAt})`,
+          lastFetchedAt: sql`excluded.last_fetched_at`,
+          // last_fetched_at は毎回進める必要があるため、setWhere で更新全体を抑止せず、updated_at のみを条件で切り替える
+          updatedAt: sql`case
+            when excluded.title is not ${articles.title}
+              or (excluded.author is not null and excluded.author is not ${articles.author})
+              or (excluded.published_at is not null and excluded.published_at is not ${articles.publishedAt})
+            then excluded.last_fetched_at
+            else ${articles.updatedAt}
+          end`,
+        },
+      })
+  })
 }
 
 /**
