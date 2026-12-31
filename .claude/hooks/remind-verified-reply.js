@@ -19,6 +19,9 @@ const CODEX_CONCLUSION = /^(?:指摘件数: ?(\d+)|指摘なし)\s*$/
 const HARNESS_TRAILER_LINE = /^Shell cwd was reset to /
 const REPLY_START = '【返答ここから】'
 const REPLY_END = '【返答ここまで】'
+// 命燃モードの Codex のモデル（require-codex-verify.js と統一する。--model を省略すると Astra が使用される）
+const BURN_MODE_MODEL = /^astra$|-astra$/
+const DEFAULT_MODEL = 'astra'
 // additionalContext の上限（1文字列あたり1万字）
 const CONTEXT_MAX_CHARS = 10_000
 
@@ -66,6 +69,17 @@ function main() {
   if (!agreed(outputText(input.tool_response))) return
   const reply = verifiedReplyOf(prompt)
   if (reply === null) return
+
+  // 命燃モードでは Claude の検証役の結論も必要なため、Codex の結論だけで送信させない
+  if (BURN_MODE_MODEL.test(input.tool_input.command.trim().split('\n')[0].match(/ --model (\S+)/)?.[1] ?? DEFAULT_MODEL)) {
+    process.stdout.write(JSON.stringify({
+      hookSpecificOutput: {
+        hookEventName: 'PostToolUse',
+        additionalContext: `Codex の検証は「指摘なし」でした。並行している Claude の検証役も同じ文を「指摘なし」と判定したら、Codex の依頼文の${REPLY_START}〜${REPLY_END}のあいだの文をそのまま送ってください。まだ完了していなければ、返答は「Claude の検証の完了を待機しています。」の1行だけにしてターンを終えてください。`
+      }
+    }))
+    return
+  }
 
   const rule = '言い回しを整えたり、箇条書きに直したり、前置きや「Codex で検証した」などを足したりしないでください（足した文は検証されておらず、Stop フックに止められても、その文はもう画面に出ています）。'
   const withBody = `Codex の検証は「指摘なし」でした。ユーザーへの返答は、下の印のあいだの文をそのまま送ってください。${rule}\n〔送る返答ここから〕\n${reply}\n〔送る返答ここまで〕`

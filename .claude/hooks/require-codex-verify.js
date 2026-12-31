@@ -1,6 +1,7 @@
 // Stop フックで、調査した内容を Codex で検証せずに返答を終えようとしたら阻止する
 // 判定：最後のユーザー発言より後に調査に使用するツールの呼び出しがあり、最後の調査の結果が届いた後に Codex の検証を完了していないとき、最後の検証で Codex がまだ指摘している（Claude と Codex の意見が一致していない）とき、または送信しようとした返答が、最後の検証で依頼文に記載した返答と異なるとき（検証の後に追加した文は検証されていないため）
 // 何も調査せず検証もしていないときは、返答に SKIP_NOTE（未検証の印）があること
+// 命燃モード（Codex の Astra を使用した検証）では、並行して起動した Claude の検証役も、同じ返答を「指摘なし」と判定していること
 // 例外：直前のユーザー発言（システムが挿入した部分を除く）に「検証不要」があるとき（ユーザーに通知する）
 const fs = require('fs')
 const path = require('path')
@@ -47,6 +48,16 @@ const UNVERIFIED_CHARS_RATIO = 0.1
 // 差異を数える計算の上限（空白を除いた2つの文の文字数の積）。
 // 超過したら、同じ行を出現した回数ずつ除外した残りの行同士で数える（それでも超過したら残りの行の文字を全て数える）
 const DIFF_MAX_CELLS = 30_000_000
+
+// 命燃モードの Codex のモデル。
+// 通常モードは Sol を使用するため、モデル名で区別する（--model を省略すると Astra が使用される）
+const BURN_MODE_MODEL = /^astra$|-astra$/
+const DEFAULT_MODEL = 'astra'
+// サブエージェントを起動した結果に含まれる ID の行
+const AGENT_ID_LINE = /^agentId: (\w+)/m
+// Claude の検証役の完了を待機するために、ターンを終了するときの返答。
+// 完了通知はターンの終了後にも届くため、この文だけの返答は検証せずに許容する
+const WAITING_REPLY = 'Claude の検証の完了を待機しています。'
 
 // 何も調査せず検証もしていない返答に記載する印。
 // 行頭に配置し、理由を続けたもののみを数える
@@ -256,7 +267,7 @@ function codexCommand(item) {
   // ヒアドキュメントの終わりの行の次が閉じかっこの行で、その後ろに別のコマンドがないこと
   const end = rest.indexOf(match[match.length - 1])
   if (end === -1 || end !== rest.length - 2 || !CODEX_TASK_LAST_LINE.test(rest[end + 1])) return null
-  return { prompt: rest.slice(0, end).join('\n') }
+  return { prompt: rest.slice(0, end).join('\n'), burnMode: BURN_MODE_MODEL.test(first.match(/ --model (\S+)/)?.[1] ?? DEFAULT_MODEL) }
 }
 
 // Codex の結論。
@@ -291,6 +302,43 @@ function verifiedReplyOf(prompt) {
   const end = lines.findLastIndex(line => line.trim() === REPLY_END)
   if (start === -1 || end <= start) return null
   return lines.slice(start + 1, end).join('\n')
+}
+
+// Claude の検証役の起動か。
+// 調査役のサブエージェントと区別するため、返答を印で挟み、指摘を分類させる依頼文のみを検証役とみなす
+function isClaudeVerifier(item) {
+  if (item.name !== 'Agent') return false
+  const prompt = item.input?.prompt || ''
+  return verifiedReplyOf(prompt) !== null && instructionOf(prompt).includes(MUST_FIX_RULE)
+}
+
+// サブエージェントから届いた記録（報告・完了通知）の送信元の ID と本文。
+// ターンの途中では attachment、ターンの終了後は user の記録として届く
+function agentMessage(entry) {
+  const origin = entry.attachment?.origin ?? entry.origin
+  if (origin?.kind === 'peer') return { agentId: origin.from, report: origin.handbackReportText ?? null }
+  if (origin?.kind !== 'task-notification') return null
+  const text = typeof entry.attachment?.prompt === 'string' ? entry.attachment.prompt : promptText(entry)
+  const agentId = text.match(/<task-id>([^<]+)<\/task-id>/)?.[1]
+  return agentId ? { agentId, finished: true, report: text.match(/<result>([\s\S]*)<\/result>/)?.[1] ?? null } : null
+}
+
+// Claude の検証役の結論。
+// 報告の最後の空でない行が結論の形のときのみ、成立とみなす
+function claudeConclusion(report) {
+  const lines = report.split('\n').filter(line => line.trim() !== '')
+  const match = lines.length ? lines[lines.length - 1].trim().match(CODEX_CONCLUSION) : null
+  return match ? { agreed: match[1] === undefined || Number(match[1]) === 0 } : null
+}
+
+// 検証役の状態（pending：未完了、failed：結論がないまま終了、agreed：指摘なし、disagreed：指摘あり）
+function claudeVerifierStatus(agentId, entries) {
+  if (!agentId) return 'failed'
+  // 同じサブエージェントから複数回届くことがあるため、最後の結論を採用する
+  const messages = entries.map(agentMessage).filter(message => message?.agentId === agentId)
+  const conclusion = messages.map(({ report }) => report === null ? null : claudeConclusion(report)).findLast(Boolean)
+  if (conclusion) return conclusion.agreed ? 'agreed' : 'disagreed'
+  return messages.some(({ finished }) => finished) ? 'failed' : 'pending'
 }
 
 // 依頼文のうち、印で挟んだ返答を除外した部分（検証の指示）。
@@ -431,9 +479,18 @@ function main(input) {
   let lastIncompleteCodex = -1
   // 1つのメッセージで並行して呼び出した検証は、別々の記録に分割されることがあるため message.id で集約し、最初に呼び出した位置で比較し、全てが検証として成立し指摘なしのときのみ一致とみなす
   const verificationGroups = new Map()
+  // 通常モードの判定を変更しないよう、Claude の検証役は命燃モードのときのみ区別する
+  const burnMode = toolUses.some(({ item, position }) => position > start && codexCommand(item)?.burnMode)
+  const claudeVerifiers = toolUses.filter(({ item, position }) => burnMode && position > start && isClaudeVerifier(item)).map(({ item, position }) => ({
+    id: item.id,
+    position,
+    agentId: resultText(resultsById.get(item.id)).match(AGENT_ID_LINE)?.[1] ?? null,
+    verifiedReply: verifiedReplyOf(item.input.prompt),
+  }))
+  const claudeVerifierIds = new Set(claudeVerifiers.flatMap(({ id, agentId }) => [id, agentId]))
   toolUses.forEach(({ item, position, messageId }) => {
     const arrived = resultPositionById.get(item.id) ?? position
-    if (arrived > start && isResearch(item)) lastResearch = Math.max(lastResearch, arrived)
+    if (arrived > start && isResearch(item) && !claudeVerifierIds.has(item.id)) lastResearch = Math.max(lastResearch, arrived)
     const codex = position > start ? codexCommand(item) : null
     if (!codex) return
     const conclusion = codexVerification(item, resultsById)
@@ -442,11 +499,12 @@ function main(input) {
       return
     }
     const key = messageId ?? `position:${position}`
-    const group = verificationGroups.get(key) ?? { position, agreed: true, arrived: -1, verifiedReply: null, mustFixRule: true }
+    const group = verificationGroups.get(key) ?? { position, agreed: true, arrived: -1, verifiedReply: null, mustFixRule: true, burnMode: false }
     group.position = Math.min(group.position, position)
     group.agreed = group.agreed && conclusion.agreed
     group.arrived = Math.max(group.arrived, arrived)
     group.verifiedReply = verifiedReplyOf(codex.prompt) ?? group.verifiedReply
+    group.burnMode = group.burnMode || codex.burnMode
     group.mustFixRule = group.mustFixRule && instructionOf(codex.prompt).includes(MUST_FIX_RULE)
     verificationGroups.set(key, group)
   })
@@ -467,9 +525,22 @@ function main(input) {
   })
   const lastGroup = groups[groups.length - 1] ?? null
 
-  entries.forEach((entry, position) => { if (position > start && isNotification(entry)) lastResearch = Math.max(lastResearch, position) })
+  entries.forEach((entry, position) => {
+    if (position > start && isNotification(entry) && !claudeVerifierIds.has(agentMessage(entry)?.agentId)) lastResearch = Math.max(lastResearch, position)
+  })
   // 呼び出しを読み取れなかった結果は、何を呼び出したか不明なため調査として届いた位置に数える
   results.forEach(({ item, position }) => { if (position > start && orphanResultIds.has(item.tool_use_id)) lastResearch = Math.max(lastResearch, position) })
+
+  // 最後の Codex と同じ返答を渡した検証役のうち、最後のもの。
+  // 前の回の結論を再利用しないよう、最後の調査と前の回の Codex の結果より後に起動したもののみを対象とする
+  const previousRoundArrived = groups[groups.length - 2]?.arrived ?? -1
+  const claudeVerifier = lastGroup && claudeVerifiers.findLast(({ position, verifiedReply }) => position > Math.max(lastResearch, previousRoundArrived) && normalize(verifiedReply) === normalize(lastGroup.verifiedReply))
+  const claudeStatus = claudeVerifier ? claudeVerifierStatus(claudeVerifier.agentId, entries) : 'missing'
+  if (lastGroup?.burnMode && reply.trim() === WAITING_REPLY) {
+    if (claudeStatus === 'pending' && lastGroup.position > lastResearch) return
+    // 待機しても完了通知が届かず、再開されないため
+    return block(input, '待機できる状態ではありません（Claude の検証役が未完了でないか、Codex の検証の後に調査しています）。検証の結果を確認して続けてください。')
+  }
 
   const incompleteGuide = `最後の Codex の呼び出しが、検証として最後まで返ってきませんでした（エラー・タイムアウト・バックグラウンドで実行・結論の行がない、のどれか）。出力を見て原因を直し、もう一度呼んでください。${HOW_TO_CALL}`
   // 回数の上限は設けない。
@@ -495,6 +566,16 @@ function main(input) {
 
   if (lastGroup.verifiedReply === null) {
     return block(input, `最後の Codex の検証の依頼文に、送る返答が入っていません。検証のあとに足した文が検証されないまま送られないよう、返答と比べています。${HOW_TO_CALL}`)
+  }
+
+  if (lastGroup.agreed && lastGroup.burnMode) {
+    const guide = {
+      missing: `命燃モードですが、最後の Codex の検証と同じ返答を、Claude の検証役（Agent）に検証させていません。同じ返答を「${REPLY_START}」と「${REPLY_END}」のあいだに入れ、指摘を「${MUST_FIX_RULE}」と「提案」に分けさせて起動してください。`,
+      pending: `Claude の検証役がまだ完了していません。返答は「${WAITING_REPLY}」の1行だけにしてターンを終え、完了の通知を待ってください。`,
+      failed: 'Claude の検証役が、結論の行（「指摘なし」か「指摘件数: N」）を返さずに終わりました。同じ返答でもう一度起動してください。',
+      disagreed: 'Claude の検証役の指摘が残っています。指摘を自分で確認し、妥当なものは反映し、却下するものは理由を添えて、もう一度 Claude と Codex の両方で検証してください。',
+    }[claudeStatus]
+    if (guide) return block(input, guide)
   }
 
   if (lastGroup.agreed) {
