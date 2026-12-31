@@ -1370,6 +1370,34 @@ describe("ホーム画面", () => {
   })
 
   describe("スマートフォンの幅", () => {
+    it("件数の選択肢を、ページ選択のアイコンより前面に表示する", async () => {
+      // Arrange: 選択肢を開いている間はページ選択を役割で検索できないため、先に位置を取得する
+      await insertArticles({ db, seeds: buildDatedSeeds({ count: 200 }) })
+      page = await openPage({ path: "/" })
+      await page.setViewportSize({ width: 390, height: 844 })
+      const box = await getPagination({ page, position: "上" })
+        .getByRole("link", { name: "最後のページ" })
+        .boundingBox()
+      const center = { x: box!.x + box!.width / 2, y: box!.y + box!.height / 2 }
+
+      // Act
+      await getPageSizeSelect().click()
+
+      // Assert: 選択肢を開いている間は背後の要素が elementFromPoint の対象外になるため、対象に戻してから最前面の要素を確認する。
+      // 選択肢は開いた直後には位置が確定していないため、前面に表示されるまで繰り返し確認する
+      await page.addStyleTag({
+        content: "body { pointer-events: auto !important }",
+      })
+      const isListboxOnTop = async () =>
+        await page.evaluate(
+          ({ x, y }) =>
+            document.elementFromPoint(x, y)?.closest('[role="listbox"]') !=
+            null,
+          center,
+        )
+      await expect.poll(isListboxOnTop).toBe(true)
+    })
+
     it("ページ番号が 3 桁の場合に、横方向にスクロールせずに表示する", async () => {
       // Arrange
       await insertArticles({ db, seeds: buildDatedSeeds({ count: 2500 }) })
