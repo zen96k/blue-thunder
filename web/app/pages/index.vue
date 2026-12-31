@@ -13,43 +13,70 @@
       class="py-8"
       :inert="status === 'pending'"
     >
-      <div class="mb-6 flex flex-wrap items-center justify-between gap-2">
+      <div class="mb-6">
         <h1 class="text-xl font-bold">記事一覧</h1>
         <!-- 選択中の判定には応答の取得先と件数を使用し、取得中は一覧と同じく前の表示を維持する -->
         <div
           v-if="data && !error"
-          class="flex flex-wrap items-center gap-2"
+          class="mt-4 flex flex-wrap gap-2"
         >
-          <UFieldGroup
-            aria-label="取得先"
-            role="group"
+          <!-- 1 行に収まらない場合に検索だけが 1 行目に表示されるよう、検索の最小の幅を指定し、取得先と件数は 1 つの要素にまとめる -->
+          <form
+            class="min-w-60 flex-1"
+            role="search"
+            @submit.prevent="searchArticles"
           >
-            <!-- subtle の既定の背景は未選択のボタンとの差が小さいため、選択中のボタンには一段濃い灰色を指定する -->
-            <UButton
-              v-for="option in sourceOptions"
-              :key="option.label"
-              :aria-current="option.isSelected ? 'true' : undefined"
-              :class="option.isSelected ? 'bg-accented' : undefined"
-              color="neutral"
-              :label="option.label"
-              :to="option.to"
-              :variant="option.isSelected ? 'subtle' : 'outline'"
-            />
-          </UFieldGroup>
-          <!--
-            選択肢は既定では body の直下に描画され、取得中の操作のブロックが適用されないため、この位置に描画する。
-            閉じている間に出力される空の要素の分だけ余白が増えないよう、div で囲む
-          -->
-          <div class="flex">
-            <!-- ページ選択のアイコンは CSS の mask で描画され、重ね順の指定がない選択肢より前面に表示されるため、z-10 を指定する -->
-            <USelect
-              aria-label="表示件数"
-              :items="PAGE_SIZE_ITEMS"
-              :model-value="data.pageSize"
-              :portal="false"
-              :ui="{ content: 'z-10' }"
-              @update:model-value="selectPageSize"
-            />
+            <UFieldGroup class="w-full">
+              <UInput
+                ref="keywordInput"
+                v-model="enteredKeyword"
+                aria-label="タイトルのキーワード"
+                class="flex-1"
+                enterkeyhint="search"
+                :maxlength="KEYWORD_MAX_LENGTH"
+                placeholder="タイトルを検索"
+                type="search"
+              />
+              <UButton
+                color="neutral"
+                label="検索"
+                type="submit"
+                variant="outline"
+              />
+            </UFieldGroup>
+          </form>
+          <div class="flex gap-2">
+            <UFieldGroup
+              aria-label="取得先"
+              role="group"
+            >
+              <!-- subtle の既定の背景は未選択のボタンとの差が小さいため、選択中のボタンには一段濃い灰色を指定する -->
+              <UButton
+                v-for="option in sourceOptions"
+                :key="option.label"
+                :aria-current="option.isSelected ? 'true' : undefined"
+                :class="option.isSelected ? 'bg-accented' : undefined"
+                color="neutral"
+                :label="option.label"
+                :to="option.to"
+                :variant="option.isSelected ? 'subtle' : 'outline'"
+              />
+            </UFieldGroup>
+            <!--
+              選択肢は既定では body の直下に描画され、取得中の操作のブロックが適用されないため、この位置に描画する。
+              閉じている間に出力される空の要素の分だけ余白が増えないよう、div で囲む
+            -->
+            <div class="flex">
+              <!-- ページ選択のアイコンは CSS の mask で描画され、重ね順の指定がない選択肢より前面に表示されるため、z-10 を指定する -->
+              <USelect
+                aria-label="表示件数"
+                :items="PAGE_SIZE_ITEMS"
+                :model-value="data.pageSize"
+                :portal="false"
+                :ui="{ content: 'z-10' }"
+                @update:model-value="selectPageSize"
+              />
+            </div>
           </div>
         </div>
       </div>
@@ -150,10 +177,11 @@
 
   const route = useRoute()
 
-  // 取得先・ページ番号・件数の検証はサーバーに委ね、URL の値をそのまま受け渡す。
+  // キーワード・取得先・ページ番号・件数の検証はサーバーに委ね、URL の値をそのまま受け渡す。
   // 画面は応答の値を正として表示する
   const { data, error, status, refresh } = await useFetch("/api/articles", {
     query: {
+      keyword: computed(() => route.query.keyword),
       source: computed(() => route.query.source),
       page: computed(() => route.query.page),
       pageSize: computed(() => route.query.pageSize),
@@ -170,17 +198,21 @@
   }
 
   /**
-   * URL に適用されなかった取得先・ページ番号・件数の指定があれば、その指定だけを除いた URL に置き換える。
+   * URL に適用されなかったキーワード・取得先・ページ番号・件数の指定があれば、その指定だけを除いた URL に置き換える。
    * 表示と URL を一致させるため、記事の取得に成功した場合に限り、応答の値と比較して判定する。
    */
   const removeInvalidQuery = async () => {
     if (status.value !== "success" || !data.value) {
       return
     }
-    const { source, page, pageSize, ...otherQuery } = route.query
+    const { keyword, source, page, pageSize, ...otherQuery } = route.query
     const validQuery = {
-      // 値のない指定（?source）は null になる。
-      // 応答の「絞り込みなし」の null と一致させないよう、文字列に限定する
+      // 値のない指定（?keyword や ?source）は null になる。
+      // 応答の「検索なし」「絞り込みなし」の null と一致させないよう、文字列に限定する
+      keyword:
+        typeof keyword === "string" && keyword === data.value.keyword
+          ? keyword
+          : undefined,
       source:
         typeof source === "string" && source === data.value.source
           ? source
@@ -195,6 +227,7 @@
       pageSize: pageSize === String(data.value.pageSize) ? pageSize : undefined,
     }
     if (
+      keyword === validQuery.keyword &&
       source === validQuery.source &&
       page === validQuery.page &&
       pageSize === validQuery.pageSize
@@ -212,29 +245,56 @@
   // データは取得中も前の内容を保持するため、データではなく取得の状態を監視する
   watch(status, removeInvalidQuery)
 
-  // 取得先やページを切り替える URL に含める件数。
+  // 検索や、取得先・ページの切り替えの URL に含める件数。
   // URL に指定がない場合は追加しないよう、既定の件数を含む応答ではなく、URL の値を使用する
   const inheritedPageSize = computed(() =>
     PAGE_SIZES.find((value) => String(value) === route.query.pageSize),
   )
 
   /**
-   * 取得先・ページ・件数を指定したルートを返す。
-   * 取得先と件数は、省略すると現在の値を維持する。
+   * キーワード・取得先・ページ・件数を指定したルートを返す。
+   * キーワード・取得先・件数は、省略すると現在の値を維持する。
    * ページは、省略すると 1 ページ目になる。
    */
   const buildRoute = ({
+    keyword = data.value?.keyword,
     source = data.value?.source,
     page,
     pageSize = inheritedPageSize.value,
   }: {
+    keyword?: string | null
     source?: string | null
     page?: number
     pageSize?: number
   }) => ({
-    // null のまま渡すと、値のない ?source が URL に出力される
-    query: { source: source ?? undefined, page, pageSize },
+    // null や空文字のまま渡すと、値のない ?source や ?keyword= が URL に出力される
+    query: {
+      keyword: keyword || undefined,
+      source: source ?? undefined,
+      page,
+      pageSize,
+    },
   })
+
+  const enteredKeyword = ref(data.value?.keyword ?? "")
+  // 検索していない入力を残さないよう、記事を取得するたびに、検索中のキーワードに戻す
+  watch(data, () => {
+    enteredKeyword.value = data.value?.keyword ?? ""
+  })
+
+  const keywordInput = useTemplateRef("keywordInput")
+
+  /**
+   * 選択中の取得先と件数を維持し、入力したキーワードの検索結果の 1 ページ目に遷移する。
+   * 入力が空または空白だけの場合は、検索を解除する。
+   */
+  const searchArticles = async () => {
+    // 同じ条件で検索した場合は記事を取得しないため、入力欄の空白はここで除く
+    enteredKeyword.value = enteredKeyword.value.trim()
+    // スマートフォンのキーボードで検索結果が隠れないようにする
+    keywordInput.value?.inputRef?.blur()
+    await navigateTo(buildRoute({ keyword: enteredKeyword.value }))
+  }
 
   const sourceOptions = computed(() =>
     [{ slug: null, name: "全て" }, ...(data.value?.sources ?? [])].map(
@@ -246,18 +306,20 @@
     ),
   )
 
-  /** 選択中の取得先を維持し、選択した件数の 1 ページ目に遷移する。 */
+  /** 検索中のキーワードと選択中の取得先を維持し、選択した件数の 1 ページ目に遷移する。 */
   const selectPageSize = async (pageSize: number) => {
     await navigateTo(buildRoute({ pageSize }))
   }
 
   const hasArticleQuery = computed(() => {
-    const { source, page, pageSize } = route.query
-    return [source, page, pageSize].some((value) => value !== undefined)
+    const { keyword, source, page, pageSize } = route.query
+    return [keyword, source, page, pageSize].some(
+      (value) => value !== undefined,
+    )
   })
 
   /**
-   * UPagination の各ページのリンク先として、選択中の取得先と件数を維持し、page クエリを付与したルートを返す。
+   * UPagination の各ページのリンク先として、検索中のキーワードと選択中の取得先・件数を維持し、page クエリを付与したルートを返す。
    *
    * ページの切り替えを URL の遷移として実装し、再読み込みやブラウザの戻る操作で同一のページに復帰できるようにする。
    * UPagination が page を引数として呼び出すため、オブジェクトでは受け取らない。
@@ -265,9 +327,10 @@
   const buildPageRoute = (page: number) => buildRoute({ page })
 
   // Nuxt の既定ではクエリのみの遷移でスクロール位置が保持され、一覧の下部のページ番号を選択すると新しいページの末尾が表示される。
-  // 表示中の取得先・ページ・件数が変更された時点で、先頭までスクロールする
+  // 表示中のキーワード・取得先・ページ・件数が変更された時点で、先頭までスクロールする
   watch(
     [
+      () => data.value?.keyword,
       () => data.value?.source,
       () => data.value?.page,
       () => data.value?.pageSize,
