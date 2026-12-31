@@ -21,20 +21,21 @@ const listStatuses = async ({ response }: { response: PageResponse }) => {
 
 // 画面を開き、ステータスコードを確認する。
 // statuses には画面の応答の期待値を、転送があれば転送元から順に指定する。
-// apiStatus には、画面を開いた後にブラウザから呼び出す記事の API の期待値を指定する。
+// apiStatuses には、画面を開いた後にブラウザから呼び出す記事の API の期待値を、呼び出す順に指定する。
+// 指定した数を超える呼び出しには、最後の期待値を適用する。
 // 外部のサイトの状態に結果が左右されないよう、テスト対象のサーバー以外への通信は空のページで応答する
 export const openPage = async ({
   path,
   colorScheme = "light",
   timezoneId,
   statuses = [200],
-  apiStatus = 200,
+  apiStatuses = [200],
 }: {
   path: string
   colorScheme?: ColorScheme
   timezoneId?: string
   statuses?: number[]
-  apiStatus?: number
+  apiStatuses?: number[]
 }) => {
   const page = await createPage(undefined, { colorScheme, timezoneId })
   const { origin } = new URL(url("/"))
@@ -45,8 +46,11 @@ export const openPage = async ({
     },
   )
   // 不一致でも呼び出し元が page を受け取って閉じられるよう、テストを中断しない expect.soft を使用する
+  let apiCallCount = 0
   page.on("response", (response) => {
     if (response.url().startsWith(url("/api/articles"))) {
+      const apiStatus = apiStatuses[apiCallCount] ?? apiStatuses.at(-1)
+      apiCallCount += 1
       expect.soft(response.status(), response.url()).toBe(apiStatus)
     }
   })

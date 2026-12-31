@@ -1,0 +1,41 @@
+name: fill-search-titles
+
+# 保存済みの記事に検索用のタイトルを追加する際と、文字を統一する規則を変更した際に、手動で実行する
+on:
+  workflow_dispatch:
+
+# 記事の取り込みやマイグレーションと同一の本番 DB を操作するため、同じグループとして同時実行を防ぐ。
+# 待機の上限を 100 件とし、待機中の実行（最新のデプロイのマイグレーションを含む）が後続の実行によって取り消されることを防ぐ（上限に達した場合は、後続の実行が取り消される）
+concurrency:
+  group: production-database
+  cancel-in-progress: false
+  queue: max
+
+permissions:
+  contents: read
+
+jobs:
+  fill-search-titles:
+    # 手動実行ではブランチを選択できるため、main に取り込まれる前の規則で本番の DB を更新しないよう、main に限定する
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v7
+
+      # スクリプトは TypeScript のまま Node で実行するため、型の除去に対応した Node 26 を使用する
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - run: npm ci
+
+      - run: node scripts/fill-search-titles.ts
+        env:
+          NUXT_DATABASE_URL: ${{ secrets.NUXT_DATABASE_URL }}
+          NUXT_DATABASE_AUTH_TOKEN: ${{ secrets.NUXT_DATABASE_AUTH_TOKEN }}

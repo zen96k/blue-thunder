@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import { listArticles } from "../../../../server/articles/list-articles.ts"
+import { normalizeSearchText } from "../../../../server/articles/normalize-search-text.ts"
 import type { Db } from "../../../../server/database/client.ts"
 import { articles } from "../../../../server/database/schema/articles.ts"
 import { sources } from "../../../../server/database/schema/sources.ts"
@@ -10,6 +11,7 @@ let db: Db
 type ArticleSeed = {
   sourceSlug?: string
   title?: string
+  searchTitle?: string
   author?: string | null
   publishedAt?: string | null
 }
@@ -21,10 +23,13 @@ const insertArticles = async ({ seeds }: { seeds: ArticleSeed[] }) => {
   const sourceIds = Object.fromEntries(
     (await db.select().from(sources)).map((source) => [source.slug, source.id]),
   )
-  const rows = seeds.map((seed, index) => ({
+  const rows = seeds.map(({ title, ...seed }, index) => ({
     sourceId: sourceIds[seed.sourceSlug ?? "qiita"]!,
     url: `https://example.com/articles/${index + 1}`,
-    title: seed.title ?? `記事 ${index + 1}`,
+    title: title ?? `記事 ${index + 1}`,
+    searchTitle:
+      seed.searchTitle ??
+      normalizeSearchText({ text: title ?? `記事 ${index + 1}` }),
     author: seed.author === undefined ? "alice" : seed.author,
     publishedAt:
       seed.publishedAt === undefined
@@ -564,6 +569,255 @@ describe("listArticles", () => {
     })
   })
 
+  describe("キーワードによる検索", () => {
+    const searchTitles = async ({ keyword }: { keyword: unknown }) =>
+      (await listArticles({ db, keyword, page: "1" })).articles.map(
+        (article) => article.title,
+      )
+
+    it("キーワードを指定しなければ、検索しない", async () => {
+      // Arrange
+      await insertArticles({ seeds: [{ title: "Vue 入門" }] })
+
+      // Act
+      const result = await listArticles({ db, page: "1" })
+
+      // Assert
+      expect(result.keyword).toBeNull()
+      expect(result.total).toBe(1)
+    })
+
+    it("タイトルにキーワードを含む記事と件数のみを、指定されたとおりのキーワードと併せて返す", async () => {
+      // Arrange
+      await insertArticles({
+        seeds: [{ title: "Vue 入門" }, { title: "React 入門" }],
+      })
+
+      // Act
+      const result = await listArticles({ db, keyword: " ｖｕｅ ", page: "1" })
+
+      // Assert
+      expect(result.keyword).toBe(" ｖｕｅ ")
+      expect(result.total).toBe(1)
+      expect(result.articles.map((article) => article.title)).toEqual([
+        "Vue 入門",
+      ])
+    })
+
+    it("空白で区切った全てのキーワードを含む記事を、順番を問わずに返す", async () => {
+      // Arrange
+      await insertArticles({
+        seeds: [
+          { title: "Vue と Nuxt" },
+          { title: "Vue 入門" },
+          { title: "Nuxt 入門" },
+        ],
+      })
+
+      // Act: 全角の空白・タブ・連続する空白も区切りとする
+      const titles = await searchTitles({ keyword: "nuxt　\t vue" })
+
+      // Assert
+      expect(titles).toEqual(["Vue と Nuxt"])
+    })
+
+    it("検索用のタイトルと比較する", async () => {
+      // Arrange
+      await insertArticles({
+        seeds: [
+          { title: "ＡＩ でデータを整理する" },
+          { title: "ﾃﾞｰﾀ取得の入門" },
+          { title: "記事" },
+        ],
+      })
+
+      // Act
+      const titles = await searchTitles({ keyword: "でーた" })
+
+      // Assert
+      expect(titles).toEqual(["ﾃﾞｰﾀ取得の入門", "ＡＩ でデータを整理する"])
+    })
+
+    it("検索用のタイトルが空文字の記事は返さない", async () => {
+      // Arrange
+      await insertArticles({ seeds: [{ title: "Vue 入門", searchTitle: "" }] })
+
+      // Act
+      const titles = await searchTitles({ keyword: "vue" })
+
+      // Assert
+      expect(titles).toEqual([])
+    })
+
+    it("「%」を、その文字として検索する", async () => {
+      // Arrange
+      await insertArticles({
+        seeds: [{ title: "達成率 100%" }, { title: "達成率 1000 件" }],
+      })
+
+      // Act
+      const titles = await searchTitles({ keyword: "100%" })
+
+      // Assert
+      expect(titles).toEqual(["達成率 100%"])
+    })
+
+    it("「_」を、その文字として検索する", async () => {
+      // Arrange
+      await insertArticles({
+        seeds: [{ title: "snake_case" }, { title: "snake-case" }],
+      })
+
+      // Act
+      const titles = await searchTitles({ keyword: "e_c" })
+
+      // Assert
+      expect(titles).toEqual(["snake_case"])
+    })
+
+    it("「\\」を、その文字として検索する", async () => {
+      // Arrange
+      await insertArticles({
+        seeds: [{ title: "C:\\temp" }, { title: "C:temp" }],
+      })
+
+      // Act
+      const titles = await searchTitles({ keyword: ":\\t" })
+
+      // Assert
+      expect(titles).toEqual(["C:\\temp"])
+    })
+
+    it("取得先と併せて指定すると、両方に該当する記事を、新しい順でページに分割する", async () => {
+      // Arrange
+      await insertArticles({
+        seeds: [
+          ...buildDatedSeeds({ count: 21 }),
+          { title: "Vue 入門", publishedAt: "2026-12-21T00:00:00.000Z" },
+          {
+            sourceSlug: "zenn",
+            title: "記事 22",
+            publishedAt: "2026-12-21T00:00:00.000Z",
+          },
+        ],
+      })
+
+      // Act
+      const result = await listArticles({
+        db,
+        keyword: "記事",
+        source: "qiita",
+        page: "2",
+      })
+
+      // Assert
+      expect(result.total).toBe(21)
+      expect(result.page).toBe(2)
+      expect(result.articles.map((article) => article.title)).toEqual([
+        "記事 21",
+      ])
+    })
+
+    it("検索後の最後のページを超えるページ番号は、1 ページ目として扱う", async () => {
+      // Arrange: 検索しない場合は 2 ページ目が存在する
+      await insertArticles({
+        seeds: [...buildDatedSeeds({ count: 21 }), { title: "Vue 入門" }],
+      })
+
+      // Act
+      const result = await listArticles({ db, keyword: "vue", page: "2" })
+
+      // Assert
+      expect(result.keyword).toBe("vue")
+      expect(result.page).toBe(1)
+      expect(result.total).toBe(1)
+    })
+
+    it("空文字のキーワードは、検索しない", async () => {
+      // Arrange
+      await insertArticles({ seeds: [{ title: "Vue 入門" }] })
+
+      // Act
+      const result = await listArticles({ db, keyword: "", page: "1" })
+
+      // Assert
+      expect(result.keyword).toBeNull()
+      expect(result.total).toBe(1)
+    })
+
+    it("空白だけのキーワードは、検索しない", async () => {
+      // Arrange
+      await insertArticles({ seeds: [{ title: "Vue 入門" }] })
+
+      // Act
+      const result = await listArticles({ db, keyword: " 　", page: "1" })
+
+      // Assert
+      expect(result.keyword).toBeNull()
+      expect(result.total).toBe(1)
+    })
+
+    it("50 文字のキーワードは、検索する", async () => {
+      // Arrange
+      const keyword = "a".repeat(50)
+      await insertArticles({ seeds: [{ title: keyword }, { title: "記事" }] })
+
+      // Act
+      const result = await listArticles({ db, keyword, page: "1" })
+
+      // Assert
+      expect(result.keyword).toBe(keyword)
+      expect(result.total).toBe(1)
+    })
+
+    it("51 文字のキーワードは、検索しない", async () => {
+      // Arrange
+      const keyword = "a".repeat(51)
+      await insertArticles({ seeds: [{ title: keyword }, { title: "記事" }] })
+
+      // Act
+      const result = await listArticles({ db, keyword, page: "1" })
+
+      // Assert
+      expect(result.keyword).toBeNull()
+      expect(result.total).toBe(2)
+    })
+
+    it("絵文字は、ブラウザの入力欄と同じく 2 文字として数える", async () => {
+      // Arrange
+      await insertArticles({ seeds: [{ title: "記事" }] })
+
+      // Act
+      const result = await listArticles({
+        db,
+        keyword: "🎉".repeat(26),
+        page: "1",
+      })
+
+      // Assert
+      expect(result.keyword).toBeNull()
+      expect(result.total).toBe(1)
+    })
+
+    it("キーワードが複数指定されたら、検索しない", async () => {
+      // Arrange
+      await insertArticles({
+        seeds: [{ title: "Vue 入門" }, { title: "記事" }],
+      })
+
+      // Act: ?keyword=vue&keyword=vue のクエリは配列になる
+      const result = await listArticles({
+        db,
+        keyword: ["vue", "vue"],
+        page: "1",
+      })
+
+      // Assert
+      expect(result.keyword).toBeNull()
+      expect(result.total).toBe(2)
+    })
+  })
+
   describe("返す項目", () => {
     it("記事の id・URL・タイトル・著者・投稿日時・取得先の名前を返す", async () => {
       // Arrange
@@ -614,6 +868,7 @@ describe("listArticles", () => {
 
       // Assert
       expect(result).toEqual({
+        keyword: null,
         source: null,
         sources: [
           { slug: "qiita", name: "Qiita" },

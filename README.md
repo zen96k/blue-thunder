@@ -82,18 +82,19 @@ OAuth で認証します。開発コンテナ内で Claude Code を開き、`.mc
 
 `web/` で実行します。
 
-| コマンド                                          | 内容                                                                      |
-| ------------------------------------------------- | ------------------------------------------------------------------------- |
-| `npm run dev`                                     | 開発サーバーを起動する                                                    |
-| `npm run lint`                                    | ESLint で検査する                                                         |
-| `npm run format`                                  | Prettier で整形する                                                       |
-| `npm run typecheck`                               | 型を検査する                                                              |
-| `npm test`                                        | 全てのテスト（単体テスト・e2e テスト）を実行し、網羅率を計測する          |
-| `npx vitest run --project unit`                   | 単体テストのみを実行する                                                  |
-| `npx vitest run --project e2e`                    | e2e テストのみを実行する                                                  |
-| `npx drizzle-kit generate`                        | スキーマ（`server/database/schema/`）の変更からマイグレーションを作成する |
-| `npx drizzle-kit migrate`                         | マイグレーションを DB に適用する                                          |
-| `node --env-file=.env scripts/import-articles.ts` | Qiita・Zenn のフィードから記事を取得して DB に保存する                    |
+| コマンド                                             | 内容                                                                      |
+| ---------------------------------------------------- | ------------------------------------------------------------------------- |
+| `npm run dev`                                        | 開発サーバーを起動する                                                    |
+| `npm run lint`                                       | ESLint で検査する                                                         |
+| `npm run format`                                     | Prettier で整形する                                                       |
+| `npm run typecheck`                                  | 型を検査する                                                              |
+| `npm test`                                           | 全てのテスト（単体テスト・e2e テスト）を実行し、網羅率を計測する          |
+| `npx vitest run --project unit`                      | 単体テストのみを実行する                                                  |
+| `npx vitest run --project e2e`                       | e2e テストのみを実行する                                                  |
+| `npx drizzle-kit generate`                           | スキーマ（`server/database/schema/`）の変更からマイグレーションを作成する |
+| `npx drizzle-kit migrate`                            | マイグレーションを DB に適用する                                          |
+| `node --env-file=.env scripts/import-articles.ts`    | Qiita・Zenn のフィードから記事を取得して DB に保存する                    |
+| `node --env-file=.env scripts/fill-search-titles.ts` | 保存済みの記事に検索用のタイトルを保存する                                |
 
 ### テスト
 
@@ -138,7 +139,7 @@ main への PR を作成または更新すると、GitHub Actions（`.github/wor
 
 - リポジトリの Secrets に、上の 2 つの環境変数を登録してください（記事の定期取得と同じものです）。
 - 本番の DB を新規作成した場合は、記事の定期取得が始まる前に、デプロイまたは手動実行でマイグレーションを適用してください。テーブルや取得先のデータが存在しないと、記事の取得が失敗します。
-- 記事の定期取得と同時には実行されません。一方の実行中は、他方が待機します。
+- 記事の定期取得・検索用のタイトルの保存と同時には実行されません。いずれかの実行中は、他が待機します。
 
 ### 記事の定期取得
 
@@ -146,3 +147,12 @@ GitHub Actions（`.github/workflows/import-articles.yml`）で、毎日 9:13 と
 
 - リポジトリの Secrets に、上の 2 つの環境変数を登録してください。
 - 定期実行は、ワークフローがデフォルトブランチ（main）にある場合のみ動作します。
+
+### 検索用のタイトルの保存
+
+記事の検索には、全角と半角などの表記の違いを統一した検索用のタイトル（`articles` の `search_title`）を使用します。記事の取得時に保存されますが、次の場合は、保存済みの記事にも保存するため、GitHub Actions（`.github/workflows/fill-search-titles.yml`）を手動（Actions の画面・GitHub CLI・API）で実行してください。手動で実行する場合は main ブランチを選択してください（他のブランチを選択するとジョブはスキップされます）。
+
+- `search_title` の列を追加するマイグレーションを適用した後（実行するまで、保存済みの記事は検索結果に表示されません）
+- 表記の違いを統一する規則（`server/articles/normalize-search-text.ts`）を変更した後
+
+リポジトリの Secrets に、上の 2 つの環境変数を登録してください。

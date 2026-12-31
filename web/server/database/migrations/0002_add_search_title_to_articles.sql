@@ -1,0 +1,24 @@
+-- ALTER TABLE では列が末尾に追加されるため、title の直後に追加できるようテーブルを再作成する。
+-- 既存の記事の search_title は空文字とし、scripts/fill-search-titles.ts で保存する
+CREATE TABLE `__new_articles` (
+	`id` integer PRIMARY KEY AUTOINCREMENT NOT NULL,
+	`source_id` integer NOT NULL,
+	`url` text NOT NULL,
+	`title` text NOT NULL,
+	`search_title` text NOT NULL,
+	`author` text,
+	`published_at` integer,
+	`created_at` integer NOT NULL,
+	`updated_at` integer NOT NULL,
+	`last_fetched_at` integer NOT NULL,
+	FOREIGN KEY (`source_id`) REFERENCES `sources`(`id`) ON UPDATE no action ON DELETE no action
+);
+--> statement-breakpoint
+INSERT INTO `__new_articles` (`id`, `source_id`, `url`, `title`, `search_title`, `author`, `published_at`, `created_at`, `updated_at`, `last_fetched_at`)
+SELECT `id`, `source_id`, `url`, `title`, '', `author`, `published_at`, `created_at`, `updated_at`, `last_fetched_at` FROM `articles`;
+--> statement-breakpoint
+DROP TABLE `articles`;
+--> statement-breakpoint
+ALTER TABLE `__new_articles` RENAME TO `articles`;
+--> statement-breakpoint
+CREATE UNIQUE INDEX `articles_url_unique` ON `articles` (`url`);

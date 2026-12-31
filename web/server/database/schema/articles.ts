@@ -9,6 +9,8 @@ export const articles = sqliteTable("articles", {
   // utm_* のパラメータのみを除外して保存し、重複判定に使用する
   url: text().notNull().unique(),
   title: text().notNull(),
+  // 表記の違いを統一したタイトル
+  searchTitle: text().notNull(),
   // 著者（author）と投稿日時（publishedAt）は、フィードによっては記事ごとに含まれていない場合があるため、NULL でも保存可能にする
   author: text(),
   publishedAt: integer({ mode: "timestamp" }),

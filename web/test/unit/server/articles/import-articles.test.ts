@@ -270,6 +270,7 @@ describe("importArticles", () => {
           sourceId: sourceIds.qiita,
           url: "https://qiita.com/alice/items/1",
           title: "記事 1",
+          searchTitle: "記事 1",
           author: "alice",
           publishedAt: new Date("2026-12-01T00:00:00.000Z"),
           createdAt: fetchedAt,
@@ -281,6 +282,7 @@ describe("importArticles", () => {
           sourceId: sourceIds.zenn,
           url: "https://zenn.dev/bob/articles/1",
           title: "記事 2",
+          searchTitle: "記事 2",
           author: "bob",
           publishedAt: new Date("2026-12-02T00:00:00.000Z"),
           createdAt: fetchedAt,
@@ -327,6 +329,21 @@ describe("importArticles", () => {
       // Assert
       const [article] = await listSavedArticles({ db })
       expect(article?.title).toBe("記事 1")
+    })
+
+    it("検索用のタイトルを、表記の違いを統一して保存し、タイトルは元の表記のまま保存する", async () => {
+      // Arrange
+      stubFeeds({
+        qiita: [{ url: QIITA_ENTRY.url, title: "ＡＩ でデータを整理する" }],
+      })
+
+      // Act
+      await importArticles({ db })
+
+      // Assert
+      const [article] = await listSavedArticles({ db })
+      expect(article?.title).toBe("ＡＩ でデータを整理する")
+      expect(article?.searchTitle).toBe("ai ででーたを整理する")
     })
 
     it("URL が http:// で始まる記事も保存する", async () => {
@@ -641,7 +658,33 @@ describe("importArticles", () => {
       ])
     })
 
-    it("タイトルが変更されたら、タイトルと updated_at を更新する", async () => {
+    it("検索用のタイトルが空文字の記事は、検索用のタイトルを保存し、updated_at は変更しない", async () => {
+      // Arrange: 検索用のタイトルの列を追加した直後の、保存済みの記事の状態にする
+      stubFeeds({ qiita: [QIITA_ENTRY] })
+      await importArticles({ db })
+      await db.update(articles).set({ searchTitle: "" })
+      vi.setSystemTime(new Date(SECOND_FETCHED_AT))
+      stubFeeds({ qiita: [QIITA_ENTRY] })
+      const [firstRow] = await listSavedArticles({ db })
+      expect(firstRow).toMatchObject({
+        searchTitle: "",
+        updatedAt: new Date(FIRST_FETCHED_AT),
+      })
+
+      // Act
+      await importArticles({ db })
+
+      // Assert
+      expect(await listSavedArticles({ db })).toEqual([
+        {
+          ...firstRow,
+          searchTitle: "記事 1",
+          lastFetchedAt: new Date(SECOND_FETCHED_AT),
+        },
+      ])
+    })
+
+    it("タイトルが変更されたら、タイトル・検索用のタイトル・updated_at を更新する", async () => {
       // Arrange
       stubFeeds({ qiita: [QIITA_ENTRY] })
       await importArticles({ db })
@@ -661,6 +704,7 @@ describe("importArticles", () => {
         {
           ...firstRow,
           title: "記事 1（改訂）",
+          searchTitle: "記事 1(改訂)",
           updatedAt: new Date(SECOND_FETCHED_AT),
           lastFetchedAt: new Date(SECOND_FETCHED_AT),
         },
