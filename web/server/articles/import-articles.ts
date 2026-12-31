@@ -229,7 +229,7 @@ const importSource = async ({
 export const importArticles = async ({ db }: { db: Db }) => {
   // 同じ回に取得した記事を last_fetched_at で判別できるよう、1 回の取得では全記事に同一の日時を設定する
   const fetchedAt = new Date()
-  const failedSources: string[] = []
+  const failedSourceSlugs: string[] = []
 
   for (const source of await db.select().from(sources)) {
     // 1 つの取得先で失敗しても、他の取得先の処理は継続する
@@ -239,13 +239,13 @@ export const importArticles = async ({ db }: { db: Db }) => {
       // 1 回にまとめるとエラーが見出しと同じ行に続くため、2 回に分けて改行する
       console.error(`${source.slug}: 取得に失敗しました`)
       console.error(error)
-      failedSources.push(source.slug)
+      failedSourceSlugs.push(source.slug)
     }
   }
 
-  if (failedSources.length > 0) {
+  if (failedSourceSlugs.length > 0) {
     throw new Error(
-      `取得に失敗した取得先があります: ${failedSources.join(", ")}`,
+      `取得に失敗した取得先があります: ${failedSourceSlugs.join(", ")}`,
     )
   }
 }

@@ -130,7 +130,7 @@ describe("共通のレイアウト", () => {
     const readTheme = async (): Promise<ColorScheme> =>
       (await page.locator("html.dark").count()) === 1 ? "dark" : "light"
 
-    const selectTheme = async ({ label }: { label: ThemeLabel }) => {
+    const clickTheme = async ({ label }: { label: ThemeLabel }) => {
       await page.getByRole("banner").getByLabel("テーマ").click()
       await page.getByRole("option", { name: label, exact: true }).click()
     }
@@ -156,7 +156,7 @@ describe("共通のレイアウト", () => {
       page = await openPage({ path: "/", colorScheme: "light" })
 
       // Act
-      await selectTheme({ label: "ダーク" })
+      await clickTheme({ label: "ダーク" })
 
       // Assert
       await expect.poll(readTheme).toBe("dark")
@@ -167,7 +167,7 @@ describe("共通のレイアウト", () => {
       page = await openPage({ path: "/", colorScheme: "dark" })
 
       // Act
-      await selectTheme({ label: "ライト" })
+      await clickTheme({ label: "ライト" })
 
       // Assert
       await expect.poll(readTheme).toBe("light")
@@ -176,11 +176,11 @@ describe("共通のレイアウト", () => {
     it("システムを選択すると、OS の設定に応じたテーマで表示し、設定の変更にも追従する", async () => {
       // Arrange
       page = await openPage({ path: "/", colorScheme: "light" })
-      await selectTheme({ label: "ダーク" })
+      await clickTheme({ label: "ダーク" })
       await expect.poll(readTheme).toBe("dark")
 
       // Act
-      await selectTheme({ label: "システム" })
+      await clickTheme({ label: "システム" })
 
       // Assert
       await expect.poll(readTheme).toBe("light")
@@ -191,7 +191,7 @@ describe("共通のレイアウト", () => {
     it("再読み込みすると、選択したテーマで表示する", async () => {
       // Arrange
       page = await openPage({ path: "/", colorScheme: "light" })
-      await selectTheme({ label: "ダーク" })
+      await clickTheme({ label: "ダーク" })
       await expect.poll(readTheme).toBe("dark")
 
       // Act

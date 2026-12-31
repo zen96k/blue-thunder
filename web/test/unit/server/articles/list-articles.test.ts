@@ -8,7 +8,7 @@ import { createMigratedDb } from "../../../support/create-migrated-db.ts"
 let db: Db
 
 type ArticleSeed = {
-  slug?: string
+  sourceSlug?: string
   title?: string
   author?: string | null
   publishedAt?: string | null
@@ -22,7 +22,7 @@ const insertArticles = async ({ seeds }: { seeds: ArticleSeed[] }) => {
     (await db.select().from(sources)).map((source) => [source.slug, source.id]),
   )
   const rows = seeds.map((seed, index) => ({
-    sourceId: sourceIds[seed.slug ?? "qiita"]!,
+    sourceId: sourceIds[seed.sourceSlug ?? "qiita"]!,
     url: `https://example.com/articles/${index + 1}`,
     title: seed.title ?? `記事 ${index + 1}`,
     author: seed.author === undefined ? "alice" : seed.author,
@@ -317,18 +317,18 @@ describe("listArticles", () => {
 
     it("全ページを通じて、新しい順で重複と欠落なく返す", async () => {
       // Act
-      const pages = [
+      const pageResults = [
         await listArticles({ db, page: "1", pageSize: "50" }),
         await listArticles({ db, page: "2", pageSize: "50" }),
         await listArticles({ db, page: "3", pageSize: "50" }),
       ]
 
       // Assert
-      expect(pages.map((result) => result.articles.length)).toEqual([
+      expect(pageResults.map((result) => result.articles.length)).toEqual([
         50, 50, 30,
       ])
       expect(
-        pages.flatMap((result) =>
+        pageResults.flatMap((result) =>
           result.articles.map((article) => article.title),
         ),
       ).toEqual(Array.from({ length: 130 }, (_, index) => `記事 ${index + 1}`))
@@ -451,7 +451,7 @@ describe("listArticles", () => {
         seeds: [
           ...buildDatedSeeds({ count: 21 }),
           {
-            slug: "zenn",
+            sourceSlug: "zenn",
             title: "Zenn の記事",
             publishedAt: "2026-12-21T00:00:00.000Z",
           },
@@ -570,7 +570,7 @@ describe("listArticles", () => {
       await insertArticles({
         seeds: [
           {
-            slug: "zenn",
+            sourceSlug: "zenn",
             title: "Zenn の記事",
             author: "bob",
             publishedAt: "2026-12-05T03:04:05.000Z",
@@ -639,7 +639,7 @@ describe("listArticles", () => {
 
     it("絞り込んだ取得先に記事がなければ、取得先を適用したまま空の一覧を返す", async () => {
       // Arrange
-      await insertArticles({ seeds: [{ slug: "qiita" }] })
+      await insertArticles({ seeds: [{ sourceSlug: "qiita" }] })
 
       // Act
       const result = await listArticles({ db, source: "zenn", page: "1" })

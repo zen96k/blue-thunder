@@ -8,7 +8,7 @@ import { sources } from "../../../server/database/schema/sources.ts"
 import { createMigratedDb } from "../../support/create-migrated-db.ts"
 
 type ArticleSeed = {
-  slug?: "qiita" | "zenn"
+  sourceSlug?: "qiita" | "zenn"
   title: string
   author?: string | null
   publishedAt?: Date | null
@@ -67,7 +67,7 @@ export const insertArticles = async ({
     .insert(articles)
     .values(
       seeds.map((seed, index) => ({
-        sourceId: sourceIds[seed.slug ?? "qiita"]!,
+        sourceId: sourceIds[seed.sourceSlug ?? "qiita"]!,
         url: `${ARTICLE_ORIGIN}/articles/${index + 1}`,
         title: seed.title,
         author: seed.author === undefined ? "alice" : seed.author,
@@ -101,12 +101,12 @@ export const buildSeedsOfEachSource = ({
 }): ArticleSeed[] => [
   ...buildDatedSeeds({ count: qiitaCount }).map((seed) => ({
     ...seed,
-    slug: "qiita" as const,
+    sourceSlug: "qiita" as const,
     title: `Qiita の${seed.title}`,
   })),
   ...buildDatedSeeds({ count: zennCount }).map((seed) => ({
     ...seed,
-    slug: "zenn" as const,
+    sourceSlug: "zenn" as const,
     title: `Zenn の${seed.title}`,
   })),
 ]

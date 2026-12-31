@@ -5,15 +5,15 @@ export type Page = Awaited<ReturnType<typeof createPage>>
 export type ColorScheme = "light" | "dark"
 export type PaginationPosition = "上" | "下"
 
-type Response = NonNullable<Awaited<ReturnType<Page["goto"]>>>
+type PageResponse = NonNullable<Awaited<ReturnType<Page["goto"]>>>
 
 // 転送があれば、転送元の応答から順にステータスコードを返す
-const listStatuses = async ({ response }: { response: Response }) => {
+const listStatuses = async ({ response }: { response: PageResponse }) => {
   const statuses = [response.status()]
   let request = response.request().redirectedFrom()
   while (request) {
-    const redirect = await request.response()
-    statuses.unshift(redirect!.status())
+    const redirectResponse = await request.response()
+    statuses.unshift(redirectResponse!.status())
     request = request.redirectedFrom()
   }
   return statuses
