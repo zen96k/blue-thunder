@@ -6,7 +6,6 @@ import { setupApp } from "./support/setup-app.ts"
 import { ERROR_MESSAGE, ERROR_PATH } from "./support/throw-error-plugin.ts"
 
 await setupApp({
-  browser: true,
   plugins: [join(import.meta.dirname, "support/throw-error-plugin.ts")],
 })
 

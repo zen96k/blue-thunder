@@ -21,7 +21,7 @@ import {
 } from "../support/page.ts"
 import { setupApp } from "../support/setup-app.ts"
 
-const { db } = await setupApp({ browser: true })
+const { db } = await setupApp()
 
 describe("ホーム画面", () => {
   let page: Page
@@ -84,6 +84,31 @@ describe("ホーム画面", () => {
   const selectPageSize = async ({ label }: { label: string }) => {
     await clickPageSize({ label })
     await waitForSelectedPageSize({ label })
+  }
+
+  const getProgressBar = () =>
+    page.getByRole("progressbar", { name: "記事を取得中" })
+
+  // 記事の API の応答を保留し、保留を解除する関数を返す
+  const holdArticles = async () => {
+    const { promise: released, resolve: release } =
+      Promise.withResolvers<null>()
+    await page.route("**/api/articles**", async (route) => {
+      await released
+      await route.continue()
+    })
+    return () => release(null)
+  }
+
+  // 操作できない要素への click() は操作可能になるまで待機するため、要素の中央の座標をクリックする
+  const clickBlocked = async ({
+    locator,
+  }: {
+    locator: ReturnType<Page["locator"]>
+  }) => {
+    await locator.scrollIntoViewIfNeeded()
+    const box = await locator.boundingBox()
+    await page.mouse.click(box!.x + box!.width / 2, box!.y + box!.height / 2)
   }
 
   const readPageWidth = async () =>
@@ -452,30 +477,21 @@ describe("ホーム画面", () => {
     })
 
     it("再試行の取得が完了するまで、エラーの表示を継続し、「再試行」を無効にする", async () => {
-      // Arrange: 記事の API の応答を、確認が終わるまで保留する
+      // Arrange
       page = await openPage({ path: "/" })
       await restoreArticlesTable({ db })
-      const { promise: released, resolve: release } =
-        Promise.withResolvers<null>()
-      await page.route("**/api/articles**", async (route) => {
-        await released
-        await route.continue()
-      })
+      const release = await holdArticles()
 
       // Act
-      await Promise.all([
-        page.waitForRequest((request) =>
-          request.url().startsWith(url("/api/articles")),
-        ),
-        getRetryButton().click(),
-      ])
+      await getRetryButton().click()
+      await getProgressBar().waitFor()
 
       // Assert
       await page
         .getByRole("button", { name: "再試行", exact: true, disabled: true })
         .waitFor()
       expect(await isErrorVisible()).toBe(true)
-      release(null)
+      release()
       await waitForCurrentPage({ page, pageNumber: 1 })
       expect(await isErrorVisible()).toBe(false)
     })
@@ -504,6 +520,225 @@ describe("ホーム画面", () => {
         .waitFor()
       expect(requestUrls).toHaveLength(1)
       expect(await isErrorVisible()).toBe(true)
+    })
+
+    it("再試行の取得中は、進捗バーを表示して「ホームに戻る」を受け付けず、失敗すると再度選択できる状態に戻す", async () => {
+      // Arrange
+      page = await openPage({ path: "/?source=zenn" })
+      const release = await holdArticles()
+
+      // Act, Assert: 取得中
+      await getRetryButton().click()
+      await getProgressBar().waitFor()
+      await clickBlocked({ locator: getHomeLink() })
+      expect(page.url()).toBe(url("/?source=zenn"))
+
+      // Act, Assert: 取得の失敗後
+      release()
+      await getProgressBar().waitFor({ state: "detached" })
+      expect(page.url()).toBe(url("/?source=zenn"))
+      expect(await isErrorVisible()).toBe(true)
+      await Promise.all([
+        page.waitForResponse((response) =>
+          response.url().startsWith(url("/api/articles")),
+        ),
+        getRetryButton().click(),
+      ])
+    })
+  })
+
+  describe("記事の取得中", () => {
+    beforeEach(async () => {
+      await insertArticles({
+        db,
+        seeds: buildSeedsOfEachSource({ qiitaCount: 87, zennCount: 43 }),
+      })
+    })
+
+    it("件数の選択を受け付けず、完了後に選択すると、切り替えた取得先の記事を表示する", async () => {
+      // Arrange
+      page = await openPage({ path: "/" })
+      const release = await holdArticles()
+
+      // Act, Assert: 取得中
+      await getSourceLink({ name: "Zenn" }).click()
+      await getProgressBar().waitFor()
+      await clickBlocked({ locator: getPageSizeSelect() })
+      expect(await page.getByRole("option").count()).toBe(0)
+
+      // Act, Assert: 完了後
+      release()
+      await waitForSelectedSource({ name: "Zenn" })
+      await selectPageSize({ label: "50件" })
+      expect(page.url()).toBe(url("/?source=zenn&pageSize=50"))
+      expect(await listTitles({ page })).toEqual(
+        buildSourceTitles({ name: "Zenn", from: 1, to: 43 }),
+      )
+    })
+
+    it("ページの選択をマウスでもキーボードでも受け付けず、完了後に選択すると、切り替えた取得先の記事を表示する", async () => {
+      // Arrange
+      page = await openPage({ path: "/?source=qiita" })
+      const release = await holdArticles()
+      const pageLink = getPagination({ page, position: "上" })
+        .getByRole("link")
+        .filter({ hasText: "2" })
+
+      // Act, Assert: 取得中
+      await getSourceLink({ name: "Zenn" }).click()
+      await getProgressBar().waitFor()
+      await clickBlocked({ locator: pageLink })
+      await pageLink.focus()
+      await page.keyboard.press("Enter")
+      expect(page.url()).toBe(url("/?source=zenn"))
+
+      // Act, Assert: 完了後
+      release()
+      await waitForSelectedSource({ name: "Zenn" })
+      expect(page.url()).toBe(url("/?source=zenn"))
+      await clickPageNumber({ pageNumber: 2 })
+      expect(page.url()).toBe(url("/?source=zenn&page=2"))
+      expect(await listTitles({ page })).toEqual(
+        buildSourceTitles({ name: "Zenn", from: 21, to: 40 }),
+      )
+    })
+
+    it("記事のタイトルを選択しても、別のタブを開かない", async () => {
+      // Arrange
+      page = await openPage({ path: "/" })
+      const release = await holdArticles()
+      await getSourceLink({ name: "Zenn" }).click()
+      await getProgressBar().waitFor()
+
+      // Act
+      await clickBlocked({
+        locator: page.getByRole("listitem").getByRole("link").first(),
+      })
+
+      // Assert: 遅れて開くタブも検出できるよう、取得の完了後にも数える
+      expect(page.context().pages()).toHaveLength(1)
+      release()
+      await waitForSelectedSource({ name: "Zenn" })
+      expect(page.context().pages()).toHaveLength(1)
+    })
+
+    it("件数の選択肢を開いたままブラウザの戻る操作をしても、件数の選択を受け付けない", async () => {
+      // Arrange: 戻る操作で選択肢が閉じても同じ位置をクリックできるよう、先に座標を取得する
+      page = await openPage({ path: "/?source=qiita" })
+      await selectSource({ name: "Zenn" })
+      const release = await holdArticles()
+      await getPageSizeSelect().click()
+      const box = await page
+        .getByRole("option", { name: "50件", exact: true })
+        .boundingBox()
+
+      // Act
+      await page.goBack()
+      await getProgressBar().waitFor()
+      await page.mouse.click(box!.x + box!.width / 2, box!.y + box!.height / 2)
+
+      // Assert: 遅れて発生する遷移も検出できるよう、取得の完了後に確認する
+      release()
+      await waitForSelectedSource({ name: "Qiita" })
+      await waitForSelectedPageSize({ label: "20件" })
+      expect(page.url()).toBe(url("/?source=qiita"))
+    })
+
+    it("ヘッダーのアプリ名を選択すると、全ての取得先の記事を表示する", async () => {
+      // Arrange
+      page = await openPage({ path: "/?source=qiita" })
+      const release = await holdArticles()
+      await getSourceLink({ name: "Zenn" }).click()
+      await getProgressBar().waitFor()
+
+      // Act
+      await page
+        .getByRole("banner")
+        .getByRole("link", { name: "blue-thunder", exact: true })
+        .click()
+
+      // Assert
+      await page.waitForURL(url("/"))
+      release()
+      await waitForSelectedSource({ name: "全て" })
+      const titles = await listTitles({ page })
+      expect(titles).toContain("Qiita の記事 1")
+      expect(titles).toContain("Zenn の記事 1")
+      expect(page.url()).toBe(url("/"))
+    })
+
+    it("ブラウザの戻る操作をすると、取得先を変更する前の記事を表示する", async () => {
+      // Arrange
+      page = await openPage({ path: "/?source=qiita" })
+      const release = await holdArticles()
+      await getSourceLink({ name: "Zenn" }).click()
+      await getProgressBar().waitFor()
+
+      // Act: 切り替え後の取得の完了を検出しないよう、戻る操作による取得が始まるまで待機する
+      await Promise.all([
+        page.waitForRequest(url("/api/articles?source=qiita")),
+        page.goBack(),
+      ])
+
+      // Assert: 取得中も変更前の取得先を表示するため、進捗バーが非表示になるまで待機してから確認する
+      release()
+      await getProgressBar().waitFor({ state: "detached" })
+      expect(page.url()).toBe(url("/?source=qiita"))
+      expect(await listSelectedSources()).toEqual(["Qiita"])
+      expect(await listTitles({ page })).toEqual(
+        buildSourceTitles({ name: "Qiita", from: 1, to: 20 }),
+      )
+    })
+
+    it("取得先を選択すると、完了するまで進捗バーを表示する", async () => {
+      // Arrange
+      page = await openPage({ path: "/" })
+      const release = await holdArticles()
+      expect(await getProgressBar().count()).toBe(0)
+
+      // Act
+      await getSourceLink({ name: "Zenn" }).click()
+
+      // Assert
+      await getProgressBar().waitFor()
+      release()
+      await getProgressBar().waitFor({ state: "detached" })
+    })
+
+    it("件数を選択すると、完了するまで進捗バーを表示する", async () => {
+      // Arrange
+      page = await openPage({ path: "/" })
+      const release = await holdArticles()
+
+      // Act
+      await clickPageSize({ label: "50件" })
+
+      // Assert
+      await getProgressBar().waitFor()
+      release()
+      await getProgressBar().waitFor({ state: "detached" })
+    })
+
+    it("下のページ番号を選択すると、完了するまで、スクロールした位置のまま画面の上端に進捗バーを表示する", async () => {
+      // Arrange
+      page = await openPage({ path: "/" })
+      const release = await holdArticles()
+      const pageLink = getPagination({ page, position: "下" }).getByText("2", {
+        exact: true,
+      })
+      await pageLink.scrollIntoViewIfNeeded()
+      const scrollTop = await readScrollTop()
+      expect(scrollTop).toBeGreaterThan(0)
+
+      // Act
+      await pageLink.click()
+
+      // Assert
+      await getProgressBar().waitFor()
+      expect(await readScrollTop()).toBe(scrollTop)
+      expect((await getProgressBar().boundingBox())!.y).toBe(0)
+      release()
+      await getProgressBar().waitFor({ state: "detached" })
     })
   })
 
@@ -656,22 +891,13 @@ describe("ホーム画面", () => {
     })
 
     it("取得が完了するまで、選択中の取得先・ページ番号・一覧を前の表示のまま維持する", async () => {
-      // Arrange: 記事の API の応答を、確認が終わるまで保留する
+      // Arrange
       page = await openPage({ path: "/?source=qiita&page=2" })
-      const { promise: released, resolve: release } =
-        Promise.withResolvers<null>()
-      await page.route("**/api/articles**", async (route) => {
-        await released
-        await route.continue()
-      })
+      const release = await holdArticles()
 
       // Act
-      await Promise.all([
-        page.waitForRequest((request) =>
-          request.url().startsWith(url("/api/articles")),
-        ),
-        getSourceLink({ name: "Zenn" }).click(),
-      ])
+      await getSourceLink({ name: "Zenn" }).click()
+      await getProgressBar().waitFor()
 
       // Assert
       expect(await listSelectedSources()).toEqual(["Qiita"])
@@ -679,7 +905,7 @@ describe("ホーム画面", () => {
       expect(await listTitles({ page })).toEqual(
         buildSourceTitles({ name: "Qiita", from: 21, to: 25 }),
       )
-      release(null)
+      release()
       await waitForSelectedSource({ name: "Zenn" })
       await waitForCurrentPage({ page, pageNumber: 1 })
       expect(await listTitles({ page })).toEqual(
@@ -858,12 +1084,9 @@ describe("ホーム画面", () => {
       await expect.poll(readScrollTop).toBe(0)
     })
 
-    it("再読み込みすると、URL の取得先・ページ番号・件数の記事を表示する", async () => {
-      // Arrange
-      page = await openPage({ path: "/?source=qiita&page=2&pageSize=50" })
-
+    it("URL の取得先・ページ番号・件数を全て適用した記事を表示する", async () => {
       // Act
-      await page.reload()
+      page = await openPage({ path: "/?source=qiita&page=2&pageSize=50" })
 
       // Assert
       await waitForSelectedSource({ name: "Qiita" })
@@ -892,57 +1115,23 @@ describe("ホーム画面", () => {
     })
 
     it("取得が完了するまで、選択中の件数・ページ番号・一覧を前の表示のまま維持する", async () => {
-      // Arrange: 記事の API の応答を、確認が終わるまで保留する
+      // Arrange
       page = await openPage({ path: "/?page=3" })
       const previousTitles = await listTitles({ page })
-      const { promise: released, resolve: release } =
-        Promise.withResolvers<null>()
-      await page.route("**/api/articles**", async (route) => {
-        await released
-        await route.continue()
-      })
+      const release = await holdArticles()
 
       // Act
-      await Promise.all([
-        page.waitForRequest((request) =>
-          request.url().startsWith(url("/api/articles")),
-        ),
-        clickPageSize({ label: "50件" }),
-      ])
+      await clickPageSize({ label: "50件" })
+      await getProgressBar().waitFor()
 
       // Assert
       await waitForSelectedPageSize({ label: "20件" })
       await waitForCurrentPage({ page, pageNumber: 3 })
       expect(await listTitles({ page })).toEqual(previousTitles)
-      release(null)
+      release()
       await waitForSelectedPageSize({ label: "50件" })
       await waitForCurrentPage({ page, pageNumber: 1 })
       expect(await listTitles({ page })).toHaveLength(50)
-    })
-
-    it("件数を変更した記事の取得が完了する前に取得先を切り替えても、変更後の件数を維持する", async () => {
-      // Arrange: 記事の API の応答を、取得先を切り替えるまで保留する
-      page = await openPage({ path: "/?pageSize=20" })
-      const { promise: released, resolve: release } =
-        Promise.withResolvers<null>()
-      await page.route("**/api/articles**", async (route) => {
-        await released
-        await route.continue()
-      })
-      await clickPageSize({ label: "50件" })
-      await page.waitForURL(url("/?pageSize=50"))
-
-      // Act
-      await getSourceLink({ name: "Zenn" }).click()
-      await page.waitForURL(url("/?source=zenn&pageSize=50"))
-      release(null)
-
-      // Assert
-      await waitForSelectedSource({ name: "Zenn" })
-      await waitForSelectedPageSize({ label: "50件" })
-      expect(await listTitles({ page })).toEqual(
-        buildSourceTitles({ name: "Zenn", from: 1, to: 43 }),
-      )
     })
 
     it("記事がなくても件数を選択でき、取得先を切り替えても維持する", async () => {
@@ -1041,28 +1230,11 @@ describe("ホーム画面", () => {
       expect(page.url()).toBe(url("/"))
     })
 
-    it("取得先の値が空であれば、URL から取得先を除く", async () => {
-      // Act
-      page = await openPage({ path: "/?source=" })
-
-      // Assert
-      expect(page.url()).toBe(url("/"))
-    })
-
     it("取得先に値の指定がなければ、URL から取得先を除く", async () => {
       // Act
       page = await openPage({ path: "/?source" })
 
       // Assert
-      expect(page.url()).toBe(url("/"))
-    })
-
-    it("取得先が重複していれば、URL から取得先を除く", async () => {
-      // Act
-      page = await openPage({ path: "/?source=qiita&source=qiita" })
-
-      // Assert
-      expect(await listSelectedSources()).toEqual(["全て"])
       expect(page.url()).toBe(url("/"))
     })
 

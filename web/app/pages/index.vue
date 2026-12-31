@@ -1,105 +1,126 @@
 <template>
-  <UContainer class="py-8">
-    <div class="mb-6 flex flex-wrap items-center justify-between gap-2">
-      <h1 class="text-xl font-bold">記事一覧</h1>
-      <!-- 選択中の判定には応答の取得先と件数を使用し、取得中は一覧と同じく前の表示を維持する -->
-      <div
-        v-if="data && !error"
-        class="flex flex-wrap items-center gap-2"
-      >
-        <UFieldGroup
-          aria-label="取得先"
-          role="group"
-        >
-          <!-- subtle の既定の背景は未選択のボタンとの差が小さいため、選択中のボタンには一段濃い灰色を指定する -->
-          <UButton
-            v-for="option in sourceOptions"
-            :key="option.label"
-            :aria-current="option.isSelected ? 'true' : undefined"
-            :class="option.isSelected ? 'bg-accented' : undefined"
-            color="neutral"
-            :label="option.label"
-            :to="option.to"
-            :variant="option.isSelected ? 'subtle' : 'outline'"
-          />
-        </UFieldGroup>
-        <USelect
-          aria-label="表示件数"
-          :items="PAGE_SIZE_ITEMS"
-          :model-value="data.pageSize"
-          @update:model-value="selectPageSize"
-        />
-      </div>
-    </div>
-
-    <UAlert
-      v-if="error"
-      color="error"
-      description="時間をおいて再試行してください"
-      orientation="horizontal"
-      title="記事を取得できませんでした"
-      variant="subtle"
+  <div>
+    <!-- 既定のアニメーションは線が画面の外から始まり、短時間の取得では見えないため、往復するものを指定する -->
+    <UProgress
+      v-if="status === 'pending'"
+      animation="swing"
+      class="fixed inset-x-0 top-0 z-50"
+      :get-value-label="() => '記事を取得中'"
+      size="sm"
+    />
+    <!-- 取得中は前の表示を維持するため、前の取得先のまま件数やページを選択できないよう、操作をブロックする -->
+    <UContainer
+      class="py-8"
+      :inert="status === 'pending'"
     >
-      <template #actions>
-        <!-- 指定がない URL では移動先が現在の URL と同じになり、再試行と区別できないため表示しない -->
-        <UButton
-          v-if="hasArticleQuery"
-          color="neutral"
-          label="ホームに戻る"
-          size="sm"
-          to="/"
-          variant="outline"
+      <div class="mb-6 flex flex-wrap items-center justify-between gap-2">
+        <h1 class="text-xl font-bold">記事一覧</h1>
+        <!-- 選択中の判定には応答の取得先と件数を使用し、取得中は一覧と同じく前の表示を維持する -->
+        <div
+          v-if="data && !error"
+          class="flex flex-wrap items-center gap-2"
+        >
+          <UFieldGroup
+            aria-label="取得先"
+            role="group"
+          >
+            <!-- subtle の既定の背景は未選択のボタンとの差が小さいため、選択中のボタンには一段濃い灰色を指定する -->
+            <UButton
+              v-for="option in sourceOptions"
+              :key="option.label"
+              :aria-current="option.isSelected ? 'true' : undefined"
+              :class="option.isSelected ? 'bg-accented' : undefined"
+              color="neutral"
+              :label="option.label"
+              :to="option.to"
+              :variant="option.isSelected ? 'subtle' : 'outline'"
+            />
+          </UFieldGroup>
+          <!--
+            選択肢は既定では body の直下に描画され、取得中の操作のブロックが適用されないため、この位置に描画する。
+            閉じている間に出力される空の要素の分だけ余白が増えないよう、div で囲む
+          -->
+          <div class="flex">
+            <USelect
+              aria-label="表示件数"
+              :items="PAGE_SIZE_ITEMS"
+              :model-value="data.pageSize"
+              :portal="false"
+              @update:model-value="selectPageSize"
+            />
+          </div>
+        </div>
+      </div>
+
+      <UAlert
+        v-if="error"
+        color="error"
+        description="時間をおいて再試行してください"
+        orientation="horizontal"
+        title="記事を取得できませんでした"
+        variant="subtle"
+      >
+        <template #actions>
+          <!-- 指定がない URL では移動先が現在の URL と同じになり、再試行と区別できないため表示しない -->
+          <UButton
+            v-if="hasArticleQuery"
+            color="neutral"
+            label="ホームに戻る"
+            size="sm"
+            to="/"
+            variant="outline"
+          />
+          <!-- 取得に成功するまで、エラーの表示は継続する -->
+          <UButton
+            color="neutral"
+            label="再試行"
+            :loading="status === 'pending'"
+            size="sm"
+            variant="outline"
+            @click="refresh()"
+          />
+        </template>
+      </UAlert>
+
+      <p
+        v-else-if="data && data.total === 0"
+        class="text-muted"
+      >
+        記事がありません
+      </p>
+
+      <template v-else-if="data">
+        <!-- 狭い画面では左右の余白の分も使用し、なお画面の幅を超える場合は折り返す -->
+        <UPagination
+          aria-label="ページ選択（上）"
+          class="-mx-4 mb-2 flex justify-center"
+          :items-per-page="data.pageSize"
+          :page="data.page"
+          :to="buildPageRoute"
+          :total="data.total"
+          :ui="{ list: 'flex-wrap justify-center' }"
         />
-        <!-- 取得に成功するまで、エラーの表示は継続する -->
-        <UButton
-          color="neutral"
-          label="再試行"
-          :loading="status === 'pending'"
-          size="sm"
-          variant="outline"
-          @click="refresh()"
+
+        <ul class="divide-y divide-default">
+          <ArticleListItem
+            v-for="article in data.articles"
+            :key="article.id"
+            :article="article"
+          />
+        </ul>
+
+        <UPagination
+          aria-label="ページ選択（下）"
+          class="-mx-4 mt-2 flex justify-center"
+          :items-per-page="data.pageSize"
+          :page="data.page"
+          :to="buildPageRoute"
+          :total="data.total"
+          :ui="{ list: 'flex-wrap justify-center' }"
         />
       </template>
-    </UAlert>
-
-    <p
-      v-else-if="data && data.total === 0"
-      class="text-muted"
-    >
-      記事がありません
-    </p>
-
-    <template v-else-if="data">
-      <!-- 狭い画面では左右の余白の分も使用し、なお画面の幅を超える場合は折り返す -->
-      <UPagination
-        aria-label="ページ選択（上）"
-        class="-mx-4 mb-2 flex justify-center"
-        :items-per-page="data.pageSize"
-        :page="data.page"
-        :to="buildPageRoute"
-        :total="data.total"
-        :ui="{ list: 'flex-wrap justify-center' }"
-      />
-
-      <ul class="divide-y divide-default">
-        <ArticleListItem
-          v-for="article in data.articles"
-          :key="article.id"
-          :article="article"
-        />
-      </ul>
-
-      <UPagination
-        aria-label="ページ選択（下）"
-        class="-mx-4 mt-2 flex justify-center"
-        :items-per-page="data.pageSize"
-        :page="data.page"
-        :to="buildPageRoute"
-        :total="data.total"
-        :ui="{ list: 'flex-wrap justify-center' }"
-      />
-    </template>
-  </UContainer>
+    </UContainer>
+  </div>
 </template>
 
 <script setup lang="ts">
@@ -190,8 +211,7 @@
   watch(status, removeInvalidQuery)
 
   // 取得先やページを切り替える URL に含める件数。
-  // URL に指定がない場合は追加しない。
-  // 件数を変更した直後に切り替えても選択した件数を維持するため、取得中は前の値を保持する応答ではなく、URL の値を使用する
+  // URL に指定がない場合は追加しないよう、既定の件数を含む応答ではなく、URL の値を使用する
   const inheritedPageSize = computed(() =>
     PAGE_SIZES.find((value) => String(value) === route.query.pageSize),
   )

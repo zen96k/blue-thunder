@@ -16,7 +16,7 @@ import { setupApp } from "../support/setup-app.ts"
 
 type ThemeLabel = "システム" | "ライト" | "ダーク"
 
-const { db } = await setupApp({ browser: true })
+const { db } = await setupApp()
 
 describe("共通のレイアウト", () => {
   let page: Page
