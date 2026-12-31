@@ -27,12 +27,12 @@ describe("ホーム画面", () => {
   let page: Page
 
   // 記事の表示項目を、画面に表示される順の文字列の配列で返す
-  const listItemTexts = async () =>
+  const listArticleTexts = async () =>
     (await page.getByRole("listitem").innerText())
       .split("\n")
       .filter((text) => text !== "")
 
-  const clickPageNumber = async ({
+  const selectPageNumber = async ({
     pageNumber,
     position = "下",
   }: {
@@ -173,12 +173,12 @@ describe("ホーム画面", () => {
       db,
       seeds: [
         {
-          slug: "qiita",
+          sourceSlug: "qiita",
           title: "Qiita の記事",
           publishedAt: new Date("2026-12-02T00:00:00.000Z"),
         },
         {
-          slug: "zenn",
+          sourceSlug: "zenn",
           title: "Zenn の記事",
           publishedAt: new Date("2026-12-01T00:00:00.000Z"),
         },
@@ -205,8 +205,8 @@ describe("ホーム画面", () => {
     await insertArticles({
       db,
       seeds: [
-        { slug: "qiita", title: "記事 1" },
-        { slug: "zenn", title: "記事 2" },
+        { sourceSlug: "qiita", title: "記事 1" },
+        { sourceSlug: "zenn", title: "記事 2" },
       ],
     })
 
@@ -259,8 +259,12 @@ describe("ホーム画面", () => {
 
     // Assert
     const item = page.getByRole("listitem")
-    const publishedAt = await item.getByRole("time").innerText()
-    expect(await listItemTexts()).toEqual(["Qiita", publishedAt, "記事 1"])
+    const publishedAtText = await item.getByRole("time").innerText()
+    expect(await listArticleTexts()).toEqual([
+      "Qiita",
+      publishedAtText,
+      "記事 1",
+    ])
   })
 
   it("投稿日時がない記事は、投稿日時を表示しない", async () => {
@@ -274,7 +278,7 @@ describe("ホーム画面", () => {
     page = await openPage({ path: "/" })
 
     // Assert
-    expect(await listItemTexts()).toEqual(["Qiita", "alice", "記事 1"])
+    expect(await listArticleTexts()).toEqual(["Qiita", "alice", "記事 1"])
   })
 
   it("記事がなければ、その旨を表示し、ページ番号を表示しない", async () => {
@@ -420,9 +424,9 @@ describe("ホーム画面", () => {
       page = await openPage({ path: "/?source=qiita", statuses: [500] })
 
       // Assert
-      const home = await getHomeLink().boundingBox()
-      const retry = await getRetryButton().boundingBox()
-      expect(home!.x + home!.width).toBeLessThanOrEqual(retry!.x)
+      const homeBox = await getHomeLink().boundingBox()
+      const retryBox = await getRetryButton().boundingBox()
+      expect(homeBox!.x + homeBox!.width).toBeLessThanOrEqual(retryBox!.x)
     })
 
     it("URL にページ番号があれば、「ホームに戻る」を表示する", async () => {
@@ -468,7 +472,7 @@ describe("ホーム画面", () => {
         path: "/?source=zenn&page=2&pageSize=50",
         statuses: [500],
       })
-      await page.evaluate("window.isNotReloaded = true")
+      await page.evaluate("window.isSameDocument = true")
       await restoreArticlesTable({ db })
 
       // Act
@@ -482,7 +486,7 @@ describe("ホーム画面", () => {
         buildTitles({ from: 1, to: 20 }),
       )
       expect(page.url()).toBe(url("/"))
-      expect(await page.evaluate("window.isNotReloaded")).toBe(true)
+      expect(await page.evaluate("window.isSameDocument")).toBe(true)
     })
 
     it("再試行の取得が完了するまで、エラーの表示を継続し、「再試行」を無効にする", async () => {
@@ -609,7 +613,7 @@ describe("ホーム画面", () => {
       release()
       await waitForSelectedSource({ name: "Zenn" })
       expect(page.url()).toBe(url("/?source=zenn"))
-      await clickPageNumber({ pageNumber: 2 })
+      await selectPageNumber({ pageNumber: 2 })
       expect(page.url()).toBe(url("/?source=zenn&page=2"))
       expect(await listTitles({ page })).toEqual(
         buildSourceTitles({ name: "Zenn", from: 21, to: 40 }),
@@ -862,7 +866,7 @@ describe("ホーム画面", () => {
       page = await openPage({ path: "/?source=qiita" })
 
       // Act
-      await clickPageNumber({ pageNumber: 2 })
+      await selectPageNumber({ pageNumber: 2 })
 
       // Assert
       expect(await listSelectedSources()).toEqual(["Qiita"])
@@ -929,7 +933,10 @@ describe("ホーム画面", () => {
     it("選択した取得先に記事がなければ、その旨と取得先の選択を表示する", async () => {
       // Arrange
       await deleteArticles({ db })
-      await insertArticles({ db, seeds: [{ slug: "qiita", title: "記事 1" }] })
+      await insertArticles({
+        db,
+        seeds: [{ sourceSlug: "qiita", title: "記事 1" }],
+      })
 
       // Act
       page = await openPage({ path: "/?source=zenn" })
@@ -1044,7 +1051,7 @@ describe("ホーム画面", () => {
       await page.waitForURL(url("/?pageSize=20"))
 
       // Act, Assert: ページの切り替え
-      await clickPageNumber({ pageNumber: 2 })
+      await selectPageNumber({ pageNumber: 2 })
       expect(page.url()).toBe(url("/?page=2&pageSize=20"))
     })
 
@@ -1053,7 +1060,7 @@ describe("ホーム画面", () => {
       page = await openPage({ path: "/" })
 
       // Act, Assert: ページの切り替え
-      await clickPageNumber({ pageNumber: 2 })
+      await selectPageNumber({ pageNumber: 2 })
       expect(page.url()).toBe(url("/?page=2"))
 
       // Act, Assert: 取得先の切り替え
@@ -1066,7 +1073,7 @@ describe("ホーム画面", () => {
       page = await openPage({ path: "/?source=qiita&pageSize=50" })
 
       // Act, Assert: ページの切り替え
-      await clickPageNumber({ pageNumber: 2 })
+      await selectPageNumber({ pageNumber: 2 })
       expect(await getPageSizeSelect().innerText()).toBe("50件")
       expect(await listTitles({ page })).toEqual(
         buildSourceTitles({ name: "Qiita", from: 51, to: 87 }),
@@ -1166,19 +1173,22 @@ describe("ホーム画面", () => {
 
     // 見出しと同じ行で、取得先の右側かつ一覧の右端に位置することを確認する
     const expectSelectAtRightEnd = async () => {
-      const heading = await page
+      const headingBox = await page
         .getByRole("heading", { name: "記事一覧" })
         .boundingBox()
-      const source = await getSourceSelector().boundingBox()
-      const select = await getPageSizeSelect().boundingBox()
-      const list = await page
+      const sourceBox = await getSourceSelector().boundingBox()
+      const selectBox = await getPageSizeSelect().boundingBox()
+      const listBox = await page
         .getByRole("list")
         .filter({ has: page.getByRole("listitem") })
         .boundingBox()
-      expect(select!.y).toBeLessThan(heading!.y + heading!.height)
-      expect(heading!.y).toBeLessThan(select!.y + select!.height)
-      expect(source!.x + source!.width).toBeLessThanOrEqual(select!.x)
-      expect(select!.x + select!.width).toBeCloseTo(list!.x + list!.width, 0)
+      expect(selectBox!.y).toBeLessThan(headingBox!.y + headingBox!.height)
+      expect(headingBox!.y).toBeLessThan(selectBox!.y + selectBox!.height)
+      expect(sourceBox!.x + sourceBox!.width).toBeLessThanOrEqual(selectBox!.x)
+      expect(selectBox!.x + selectBox!.width).toBeCloseTo(
+        listBox!.x + listBox!.width,
+        0,
+      )
     }
 
     it("広い画面では、見出しと同じ行の右端に表示する", async () => {
@@ -1212,15 +1222,17 @@ describe("ホーム画面", () => {
       await selectPageSize({ label: "50件" })
 
       // Assert
-      const heading = await page
+      const headingBox = await page
         .getByRole("heading", { name: "記事一覧" })
         .boundingBox()
-      const source = await getSourceSelector().boundingBox()
-      const select = await getPageSizeSelect().boundingBox()
-      expect(heading!.y + heading!.height).toBeLessThanOrEqual(source!.y)
-      expect(source!.x + source!.width).toBeLessThanOrEqual(select!.x)
-      expect(select!.y).toBeLessThan(source!.y + source!.height)
-      expect(source!.y).toBeLessThan(select!.y + select!.height)
+      const sourceBox = await getSourceSelector().boundingBox()
+      const selectBox = await getPageSizeSelect().boundingBox()
+      expect(headingBox!.y + headingBox!.height).toBeLessThanOrEqual(
+        sourceBox!.y,
+      )
+      expect(sourceBox!.x + sourceBox!.width).toBeLessThanOrEqual(selectBox!.x)
+      expect(selectBox!.y).toBeLessThan(sourceBox!.y + sourceBox!.height)
+      expect(sourceBox!.y).toBeLessThan(selectBox!.y + selectBox!.height)
       expect(await readPageWidth()).toBe(320)
       expect(await listTitles({ page })).toHaveLength(50)
     })
@@ -1457,14 +1469,17 @@ describe("ホーム画面", () => {
 
       // Assert
       await waitForCurrentPage({ page, pageNumber: 2 })
-      const top = await getPagination({ page, position: "上" }).boundingBox()
-      const list = await page
+      const topBox = await getPagination({ page, position: "上" }).boundingBox()
+      const listBox = await page
         .getByRole("list")
         .filter({ has: page.getByRole("listitem") })
         .boundingBox()
-      const bottom = await getPagination({ page, position: "下" }).boundingBox()
-      expect(top!.y + top!.height).toBeLessThanOrEqual(list!.y)
-      expect(list!.y + list!.height).toBeLessThanOrEqual(bottom!.y)
+      const bottomBox = await getPagination({
+        page,
+        position: "下",
+      }).boundingBox()
+      expect(topBox!.y + topBox!.height).toBeLessThanOrEqual(listBox!.y)
+      expect(listBox!.y + listBox!.height).toBeLessThanOrEqual(bottomBox!.y)
     })
 
     it("上のページ番号を選択すると、そのページの記事を表示し、URL にページ番号を含める", async () => {
@@ -1472,7 +1487,7 @@ describe("ホーム画面", () => {
       page = await openPage({ path: "/" })
 
       // Act
-      await clickPageNumber({ pageNumber: 2, position: "上" })
+      await selectPageNumber({ pageNumber: 2, position: "上" })
 
       // Assert
       expect(await listTitles({ page })).toEqual(
@@ -1486,7 +1501,7 @@ describe("ホーム画面", () => {
       page = await openPage({ path: "/" })
 
       // Act
-      await clickPageNumber({ pageNumber: 2, position: "下" })
+      await selectPageNumber({ pageNumber: 2, position: "下" })
 
       // Assert
       expect(await listTitles({ page })).toEqual(
@@ -1502,7 +1517,7 @@ describe("ホーム画面", () => {
       expect(await readScrollTop()).toBeGreaterThan(0)
 
       // Act
-      await clickPageNumber({ pageNumber: 2, position: "下" })
+      await selectPageNumber({ pageNumber: 2, position: "下" })
 
       // Assert
       await expect.poll(readScrollTop).toBe(0)
@@ -1511,7 +1526,7 @@ describe("ホーム画面", () => {
     it("ブラウザの戻る操作で、ページ番号を選択する前のページを表示する", async () => {
       // Arrange
       page = await openPage({ path: "/?page=3" })
-      await clickPageNumber({ pageNumber: 2 })
+      await selectPageNumber({ pageNumber: 2 })
 
       // Act
       await page.goBack()

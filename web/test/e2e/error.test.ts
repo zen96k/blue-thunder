@@ -12,7 +12,7 @@ await setupApp({
 describe("エラー画面", () => {
   let page: Page
 
-  const clickHomeLink = async () => {
+  const openHome = async () => {
     const [response] = await Promise.all([
       page.waitForResponse(url("/")),
       page.getByRole("link", { name: "ホームに戻る" }).click(),
@@ -93,7 +93,7 @@ describe("エラー画面", () => {
       page = await openPage({ path: "/nothing", statuses: [404] })
 
       // Act
-      await clickHomeLink()
+      await openHome()
 
       // Assert
       expect(page.url()).toBe(url("/"))
@@ -142,14 +142,14 @@ describe("エラー画面", () => {
     it("ホーム画面へのリンクを選択すると、画面を再読み込みしてホーム画面を表示する", async () => {
       // Arrange: 再読み込みで失われる値を設定する
       page = await openPage({ path: ERROR_PATH, statuses: [500] })
-      await page.evaluate("window.isNotReloaded = true")
+      await page.evaluate("window.isSameDocument = true")
 
       // Act
-      await clickHomeLink()
+      await openHome()
 
       // Assert
       expect(page.url()).toBe(url("/"))
-      expect(await page.evaluate("window.isNotReloaded")).toBeUndefined()
+      expect(await page.evaluate("window.isSameDocument")).toBeUndefined()
     })
   })
 })
