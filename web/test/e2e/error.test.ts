@@ -13,7 +13,11 @@ describe("エラー画面", () => {
   let page: Page
 
   const clickHomeLink = async () => {
-    await page.getByRole("link", { name: "ホームに戻る" }).click()
+    const [response] = await Promise.all([
+      page.waitForResponse(url("/")),
+      page.getByRole("link", { name: "ホームに戻る" }).click(),
+    ])
+    expect(response.status()).toBe(200)
     await page.getByRole("heading", { name: "記事一覧" }).waitFor()
   }
 
@@ -30,7 +34,7 @@ describe("エラー画面", () => {
   describe("存在しない URL", () => {
     it("ページが見つからない旨・案内・ホーム画面へのリンクだけを日本語で表示する", async () => {
       // Act
-      page = await openPage({ path: "/nothing" })
+      page = await openPage({ path: "/nothing", statuses: [404] })
 
       // Assert
       expect(await page.getByRole("heading").innerText()).toBe(
@@ -46,7 +50,7 @@ describe("エラー画面", () => {
     // エラー画面は app.vue を経由せず、共通のレイアウトと言語を個別に指定しているため確認する
     it("共通のヘッダーとフッターを表示し、テーマの選択欄を日本語で表示する", async () => {
       // Act
-      page = await openPage({ path: "/nothing" })
+      page = await openPage({ path: "/nothing", statuses: [404] })
 
       // Assert
       const header = page.getByRole("banner")
@@ -80,12 +84,13 @@ describe("エラー画面", () => {
       const response = await page.goto(url("/nothing"))
 
       // Assert
+      expect(response!.status()).toBe(404)
       expect(await response!.text()).not.toContain('property="og:')
     })
 
     it("ホーム画面へのリンクを選択すると、ホーム画面を表示する", async () => {
       // Arrange
-      page = await openPage({ path: "/nothing" })
+      page = await openPage({ path: "/nothing", statuses: [404] })
 
       // Act
       await clickHomeLink()
@@ -98,7 +103,7 @@ describe("エラー画面", () => {
   describe("予期しないエラー", () => {
     it("エラーが発生した旨・案内・ホーム画面へのリンクだけを日本語で表示する", async () => {
       // Act
-      page = await openPage({ path: ERROR_PATH })
+      page = await openPage({ path: ERROR_PATH, statuses: [500] })
 
       // Assert
       expect(await page.getByRole("heading").innerText()).toBe(
@@ -119,6 +124,7 @@ describe("エラー画面", () => {
       const response = await page.goto(url(ERROR_PATH))
 
       // Assert
+      expect(response!.status()).toBe(500)
       expect(await response!.text()).not.toContain(ERROR_MESSAGE)
     })
 
@@ -135,7 +141,7 @@ describe("エラー画面", () => {
 
     it("ホーム画面へのリンクを選択すると、画面を再読み込みしてホーム画面を表示する", async () => {
       // Arrange: 再読み込みで失われる値を設定する
-      page = await openPage({ path: ERROR_PATH })
+      page = await openPage({ path: ERROR_PATH, statuses: [500] })
       await page.evaluate("window.isNotReloaded = true")
 
       // Act
