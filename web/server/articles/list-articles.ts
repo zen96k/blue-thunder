@@ -1,11 +1,37 @@
-import { asc, desc, eq, sql } from "drizzle-orm"
+import { and, asc, desc, eq, sql } from "drizzle-orm"
+import { KEYWORD_MAX_LENGTH } from "../../shared/utils/keyword-max-length.ts"
 import { PAGE_NUMBER_PATTERN } from "../../shared/utils/page-number-pattern.ts"
 import { PAGE_SIZES } from "../../shared/utils/page-sizes.ts"
 import type { Db } from "../database/client.ts"
 import { articles } from "../database/schema/articles.ts"
 import { sources } from "../database/schema/sources.ts"
+import { normalizeSearchText } from "./normalize-search-text.ts"
 
 const DEFAULT_PAGE_SIZE = 20
+
+/**
+ * クエリの keyword を、検索に使用する文字列に変換する。
+ * 空白以外の文字を含む KEYWORD_MAX_LENGTH 文字以内の文字列でなければ、検索しないことを示す null を返す。
+ */
+const resolveKeyword = ({ keyword }: { keyword: unknown }) =>
+  typeof keyword === "string" &&
+  keyword.trim() !== "" &&
+  keyword.length <= KEYWORD_MAX_LENGTH
+    ? keyword
+    : null
+
+/** 空白で区切った全ての語をタイトルに含む記事に限定する条件を返す。 */
+const buildKeywordCondition = ({ keyword }: { keyword: string }) =>
+  and(
+    ...keyword
+      .trim()
+      .split(/\s+/)
+      .map(
+        // LIKE では「%」や「_」が任意の文字を表すため、文字のとおりに検索する instr を使用する
+        (word) =>
+          sql`instr(${articles.searchTitle}, ${normalizeSearchText({ text: word })}) > 0`,
+      ),
+  )
 
 /**
  * クエリの page を、実際に返すページ番号に変換する。
@@ -37,6 +63,8 @@ const resolvePageSize = ({ pageSize }: { pageSize: unknown }) =>
 
 /**
  * 記事を公開日時の新しい順（公開日時のない記事は末尾）に 1 ページ分返す。
+ * keyword を指定すると、空白で区切った全ての語をタイトルに含む記事に限定する。
+ * keyword が不正の場合は限定せず、応答の keyword を null とする。
  * source に取得先の slug を指定すると、その取得先の記事に限定する。
  * 登録された slug と完全に一致しない場合は限定せず、応答の source を null とする。
  * pageSize が未指定または不正の場合は既定の件数を適用し、応答の pageSize には実際に適用した件数を格納する。
@@ -44,11 +72,13 @@ const resolvePageSize = ({ pageSize }: { pageSize: unknown }) =>
  */
 export const listArticles = async ({
   db,
+  keyword,
   source,
   page,
   pageSize,
 }: {
   db: Db
+  keyword?: unknown
   source?: unknown
   page: unknown
   pageSize?: unknown
@@ -58,7 +88,13 @@ export const listArticles = async ({
     .from(sources)
     .orderBy(asc(sources.id))
   const appliedSource = sourceRows.find((row) => row.slug === source)
-  const condition = appliedSource && eq(articles.sourceId, appliedSource.id)
+  const appliedKeyword = resolveKeyword({ keyword })
+  const condition = and(
+    appliedKeyword === null
+      ? undefined
+      : buildKeywordCondition({ keyword: appliedKeyword }),
+    appliedSource && eq(articles.sourceId, appliedSource.id),
+  )
 
   const total = await db.$count(articles, condition)
   const appliedPageSize = resolvePageSize({ pageSize })
@@ -89,6 +125,7 @@ export const listArticles = async ({
     .offset((appliedPage - 1) * appliedPageSize)
 
   return {
+    keyword: appliedKeyword,
     source: appliedSource?.slug ?? null,
     sources: sourceRows.map(({ slug, name }) => ({ slug, name })),
     page: appliedPage,
