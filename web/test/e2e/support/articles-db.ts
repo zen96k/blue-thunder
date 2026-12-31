@@ -2,6 +2,7 @@ import { sql } from "drizzle-orm"
 import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { normalizeSearchText } from "../../../server/articles/normalize-search-text.ts"
 import type { Db } from "../../../server/database/client.ts"
 import { articles } from "../../../server/database/schema/articles.ts"
 import { sources } from "../../../server/database/schema/sources.ts"
@@ -70,6 +71,7 @@ export const insertArticles = async ({
         sourceId: sourceIds[seed.sourceSlug ?? "qiita"]!,
         url: `${ARTICLE_ORIGIN}/articles/${index + 1}`,
         title: seed.title,
+        searchTitle: normalizeSearchText({ text: seed.title }),
         author: seed.author === undefined ? "alice" : seed.author,
         publishedAt:
           seed.publishedAt === undefined

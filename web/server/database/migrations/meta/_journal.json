@@ -15,6 +15,13 @@
       "when": 1797159563332,
       "tag": "0001_seed_sources",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "6",
+      "when": 1798744752606,
+      "tag": "0002_add_search_title_to_articles",
+      "breakpoints": true
     }
   ]
 }

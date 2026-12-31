@@ -3,6 +3,7 @@ import { sql } from "drizzle-orm"
 import type { Db } from "../database/client.ts"
 import { articles } from "../database/schema/articles.ts"
 import { sources } from "../database/schema/sources.ts"
+import { normalizeSearchText } from "./normalize-search-text.ts"
 
 type Source = typeof sources.$inferSelect
 type ArticleInsert = typeof articles.$inferInsert
@@ -91,6 +92,7 @@ const buildArticleRow = ({
       sourceId: source.id,
       url: removeTrackingParams({ url }),
       title,
+      searchTitle: normalizeSearchText({ text: title }),
       author: item.authors[0]?.name ?? null,
       publishedAt: item.published,
       createdAt: fetchedAt,
@@ -173,6 +175,7 @@ const saveArticles = async ({
         target: articles.url,
         set: {
           title: sql`excluded.title`,
+          searchTitle: sql`excluded.search_title`,
           // フィードから著者や投稿日時が欠落しても、以前に取得した値を保持する
           author: sql`coalesce(excluded.author, ${articles.author})`,
           publishedAt: sql`coalesce(excluded.published_at, ${articles.publishedAt})`,

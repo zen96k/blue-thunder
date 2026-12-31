@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import { listArticles } from "../../../../server/articles/list-articles.ts"
+import { normalizeSearchText } from "../../../../server/articles/normalize-search-text.ts"
 import type { Db } from "../../../../server/database/client.ts"
 import { articles } from "../../../../server/database/schema/articles.ts"
 import { sources } from "../../../../server/database/schema/sources.ts"
@@ -10,6 +11,7 @@ let db: Db
 type ArticleSeed = {
   sourceSlug?: string
   title?: string
+  searchTitle?: string
   author?: string | null
   publishedAt?: string | null
 }
@@ -21,10 +23,13 @@ const insertArticles = async ({ seeds }: { seeds: ArticleSeed[] }) => {
   const sourceIds = Object.fromEntries(
     (await db.select().from(sources)).map((source) => [source.slug, source.id]),
   )
-  const rows = seeds.map((seed, index) => ({
+  const rows = seeds.map(({ title, ...seed }, index) => ({
     sourceId: sourceIds[seed.sourceSlug ?? "qiita"]!,
     url: `https://example.com/articles/${index + 1}`,
-    title: seed.title ?? `記事 ${index + 1}`,
+    title: title ?? `記事 ${index + 1}`,
+    searchTitle:
+      seed.searchTitle ??
+      normalizeSearchText({ text: title ?? `記事 ${index + 1}` }),
     author: seed.author === undefined ? "alice" : seed.author,
     publishedAt:
       seed.publishedAt === undefined
