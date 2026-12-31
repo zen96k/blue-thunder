@@ -1,18 +1,40 @@
 import { createPage, url } from "@nuxt/test-utils/e2e"
+import { expect } from "vitest"
 
 export type Page = Awaited<ReturnType<typeof createPage>>
 export type ColorScheme = "light" | "dark"
 export type PaginationPosition = "上" | "下"
 
+type Response = NonNullable<Awaited<ReturnType<Page["goto"]>>>
+
+// 転送があれば、転送元の応答から順にステータスコードを返す
+const listStatuses = async ({ response }: { response: Response }) => {
+  const statuses = [response.status()]
+  let request = response.request().redirectedFrom()
+  while (request) {
+    const redirect = await request.response()
+    statuses.unshift(redirect!.status())
+    request = request.redirectedFrom()
+  }
+  return statuses
+}
+
+// 画面を開き、ステータスコードを確認する。
+// statuses には画面の応答の期待値を、転送があれば転送元から順に指定する。
+// apiStatus には、画面を開いた後にブラウザから呼び出す記事の API の期待値を指定する。
 // 外部のサイトの状態に結果が左右されないよう、テスト対象のサーバー以外への通信は空のページで応答する
 export const openPage = async ({
   path,
   colorScheme = "light",
   timezoneId,
+  statuses = [200],
+  apiStatus = 200,
 }: {
   path: string
   colorScheme?: ColorScheme
   timezoneId?: string
+  statuses?: number[]
+  apiStatus?: number
 }) => {
   const page = await createPage(undefined, { colorScheme, timezoneId })
   const { origin } = new URL(url("/"))
@@ -22,7 +44,16 @@ export const openPage = async ({
       await route.fulfill({ contentType: "text/html", body: "" })
     },
   )
-  await page.goto(url(path), { waitUntil: "hydration" })
+  // 不一致でも呼び出し元が page を受け取って閉じられるよう、テストを中断しない expect.soft を使用する
+  page.on("response", (response) => {
+    if (response.url().startsWith(url("/api/articles"))) {
+      expect.soft(response.status(), response.url()).toBe(apiStatus)
+    }
+  })
+  const response = await page.goto(url(path), { waitUntil: "hydration" })
+  expect
+    .soft(await listStatuses({ response: response! }), path)
+    .toEqual(statuses)
   return page
 }
 

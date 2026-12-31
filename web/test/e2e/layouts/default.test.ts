@@ -195,9 +195,10 @@ describe("共通のレイアウト", () => {
       await expect.poll(readTheme).toBe("dark")
 
       // Act
-      await page.reload({ waitUntil: "load" })
+      const response = await page.reload({ waitUntil: "load" })
 
       // Assert
+      expect(response!.status()).toBe(200)
       expect(await readTheme()).toBe("dark")
       await page
         .getByRole("banner")

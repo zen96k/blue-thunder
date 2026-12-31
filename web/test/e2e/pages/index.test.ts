@@ -324,7 +324,7 @@ describe("ホーム画面", () => {
 
     it("エラーの旨、再試行の案内、再試行のボタンを表示する", async () => {
       // Act
-      page = await openPage({ path: "/" })
+      page = await openPage({ path: "/", statuses: [500] })
 
       // Assert
       expect(await isErrorVisible()).toBe(true)
@@ -336,7 +336,7 @@ describe("ホーム画面", () => {
 
     it("記事の API と同じステータスコードを返す", async () => {
       // Arrange
-      page = await openPage({ path: "/" })
+      page = await openPage({ path: "/", statuses: [500] })
       const apiResponse = await fetch("/api/articles")
 
       // Act
@@ -349,7 +349,7 @@ describe("ホーム画面", () => {
 
     it("取得できる状態で再試行すると、URL のページ番号の記事を表示する", async () => {
       // Arrange
-      page = await openPage({ path: "/?page=2" })
+      page = await openPage({ path: "/?page=2", statuses: [500] })
       await restoreArticlesTable({ db })
 
       // Act
@@ -365,7 +365,7 @@ describe("ホーム画面", () => {
 
     it("取得先の選択を表示しない", async () => {
       // Act
-      page = await openPage({ path: "/?source=qiita" })
+      page = await openPage({ path: "/?source=qiita", statuses: [500] })
 
       // Assert
       expect(await isErrorVisible()).toBe(true)
@@ -374,7 +374,10 @@ describe("ホーム画面", () => {
 
     it("URL に不正な指定があっても、URL を変更しない", async () => {
       // Act
-      page = await openPage({ path: "/?source=unknown&page=abc" })
+      page = await openPage({
+        path: "/?source=unknown&page=abc",
+        statuses: [500],
+      })
 
       // Assert
       expect(await isErrorVisible()).toBe(true)
@@ -383,7 +386,10 @@ describe("ホーム画面", () => {
 
     it("URL に不正な指定がある場合に、取得できる状態で再試行すると、履歴を追加せずに URL から除き、記事を表示する", async () => {
       // Arrange
-      page = await openPage({ path: "/?source=qiita&page=abc" })
+      page = await openPage({
+        path: "/?source=qiita&page=abc",
+        statuses: [500],
+      })
       await restoreArticlesTable({ db })
       const historyLength = await page.evaluate("history.length")
 
@@ -402,7 +408,7 @@ describe("ホーム画面", () => {
 
     it("URL に取得先もページ番号もなければ、「ホームに戻る」を表示しない", async () => {
       // Act
-      page = await openPage({ path: "/" })
+      page = await openPage({ path: "/", statuses: [500] })
 
       // Assert
       expect(await getRetryButton().isVisible()).toBe(true)
@@ -411,7 +417,7 @@ describe("ホーム画面", () => {
 
     it("URL に取得先があれば、「ホームに戻る」を「再試行」の左側に表示する", async () => {
       // Act
-      page = await openPage({ path: "/?source=qiita" })
+      page = await openPage({ path: "/?source=qiita", statuses: [500] })
 
       // Assert
       const home = await getHomeLink().boundingBox()
@@ -421,7 +427,7 @@ describe("ホーム画面", () => {
 
     it("URL にページ番号があれば、「ホームに戻る」を表示する", async () => {
       // Act
-      page = await openPage({ path: "/?page=2" })
+      page = await openPage({ path: "/?page=2", statuses: [500] })
 
       // Assert
       expect(await getHomeLink().isVisible()).toBe(true)
@@ -429,7 +435,7 @@ describe("ホーム画面", () => {
 
     it("URL に件数だけがあれば、「ホームに戻る」を表示し、表示件数の選択を表示せず、URL を変更しない", async () => {
       // Act
-      page = await openPage({ path: "/?pageSize=50" })
+      page = await openPage({ path: "/?pageSize=50", statuses: [500] })
 
       // Assert
       expect(await isErrorVisible()).toBe(true)
@@ -442,7 +448,7 @@ describe("ホーム画面", () => {
     it("一覧の表示後に、選択した取得先の記事を取得できなければ、一覧の代わりにエラーと「ホームに戻る」を表示し、URL の取得先を維持する", async () => {
       // Arrange
       await restoreArticlesTable({ db })
-      page = await openPage({ path: "/" })
+      page = await openPage({ path: "/", apiStatus: 500 })
       await waitForCurrentPage({ page, pageNumber: 1 })
       await hideArticlesTable({ db })
 
@@ -458,7 +464,10 @@ describe("ホーム画面", () => {
 
     it("取得できる状態で「ホームに戻る」を選択すると、画面を再読み込みせずに、全ての取得先の 1 ページ目を 20 件ずつ表示する", async () => {
       // Arrange: 再読み込みで失われる値を設定する
-      page = await openPage({ path: "/?source=zenn&page=2&pageSize=50" })
+      page = await openPage({
+        path: "/?source=zenn&page=2&pageSize=50",
+        statuses: [500],
+      })
       await page.evaluate("window.isNotReloaded = true")
       await restoreArticlesTable({ db })
 
@@ -478,7 +487,7 @@ describe("ホーム画面", () => {
 
     it("再試行の取得が完了するまで、エラーの表示を継続し、「再試行」を無効にする", async () => {
       // Arrange
-      page = await openPage({ path: "/" })
+      page = await openPage({ path: "/", statuses: [500] })
       await restoreArticlesTable({ db })
       const release = await holdArticles()
 
@@ -498,7 +507,7 @@ describe("ホーム画面", () => {
 
     it("再試行しても取得できなければ、自動で再送せず、エラーの表示を継続する", async () => {
       // Arrange
-      page = await openPage({ path: "/" })
+      page = await openPage({ path: "/", statuses: [500], apiStatus: 500 })
       const requestUrls: string[] = []
       page.on("request", (request) => {
         if (request.url().startsWith(url("/api/articles"))) {
@@ -524,7 +533,11 @@ describe("ホーム画面", () => {
 
     it("再試行の取得中は、進捗バーを表示して「ホームに戻る」を受け付けず、失敗すると再度選択できる状態に戻す", async () => {
       // Arrange
-      page = await openPage({ path: "/?source=zenn" })
+      page = await openPage({
+        path: "/?source=zenn",
+        statuses: [500],
+        apiStatus: 500,
+      })
       const release = await holdArticles()
 
       // Act, Assert: 取得中
@@ -1223,7 +1236,7 @@ describe("ホーム画面", () => {
 
     it("取得先が不正であれば、「全て」を選択した状態にし、URL から取得先を除く", async () => {
       // Act
-      page = await openPage({ path: "/?source=unknown" })
+      page = await openPage({ path: "/?source=unknown", statuses: [302, 200] })
 
       // Assert
       expect(await listSelectedSources()).toEqual(["全て"])
@@ -1232,7 +1245,7 @@ describe("ホーム画面", () => {
 
     it("取得先に値の指定がなければ、URL から取得先を除く", async () => {
       // Act
-      page = await openPage({ path: "/?source" })
+      page = await openPage({ path: "/?source", statuses: [302, 200] })
 
       // Assert
       expect(page.url()).toBe(url("/"))
@@ -1240,7 +1253,10 @@ describe("ホーム画面", () => {
 
     it("ページ番号だけが不正であれば、取得先を維持し、URL からページ番号を除く", async () => {
       // Act
-      page = await openPage({ path: "/?source=qiita&page=abc" })
+      page = await openPage({
+        path: "/?source=qiita&page=abc",
+        statuses: [302, 200],
+      })
 
       // Assert
       expect(await listSelectedSources()).toEqual(["Qiita"])
@@ -1249,7 +1265,10 @@ describe("ホーム画面", () => {
 
     it("取得先だけが不正であれば、ページ番号を維持し、URL から取得先を除く", async () => {
       // Act
-      page = await openPage({ path: "/?source=unknown&page=2" })
+      page = await openPage({
+        path: "/?source=unknown&page=2",
+        statuses: [302, 200],
+      })
 
       // Assert
       await waitForCurrentPage({ page, pageNumber: 2 })
@@ -1258,7 +1277,10 @@ describe("ホーム画面", () => {
 
     it("ページ番号が絞り込み後の範囲外であれば、URL からページ番号を除く", async () => {
       // Act: 全ての取得先では 3 ページ目が存在する
-      page = await openPage({ path: "/?source=qiita&page=3" })
+      page = await openPage({
+        path: "/?source=qiita&page=3",
+        statuses: [302, 200],
+      })
 
       // Assert
       await waitForCurrentPage({ page, pageNumber: 1 })
@@ -1267,7 +1289,10 @@ describe("ホーム画面", () => {
 
     it("件数だけが不正であれば、取得先とページ番号を維持し、URL から件数を除く", async () => {
       // Act
-      page = await openPage({ path: "/?source=qiita&page=2&pageSize=30" })
+      page = await openPage({
+        path: "/?source=qiita&page=2&pageSize=30",
+        statuses: [302, 200],
+      })
 
       // Assert
       await waitForCurrentPage({ page, pageNumber: 2 })
@@ -1277,7 +1302,10 @@ describe("ホーム画面", () => {
 
     it("ページ番号が件数に応じた範囲外であれば、件数を維持し、URL からページ番号を除く", async () => {
       // Act: 20 件ずつの場合は 2 ページ目が存在する
-      page = await openPage({ path: "/?source=qiita&page=2&pageSize=50" })
+      page = await openPage({
+        path: "/?source=qiita&page=2&pageSize=50",
+        statuses: [302, 200],
+      })
 
       // Assert
       expect(await getPageSizeSelect().innerText()).toBe("50件")
@@ -1289,7 +1317,10 @@ describe("ホーム画面", () => {
 
     it("全ての指定が不正であれば、全ての指定を URL から除く", async () => {
       // Act
-      page = await openPage({ path: "/?source=unknown&page=0&pageSize=abc" })
+      page = await openPage({
+        path: "/?source=unknown&page=0&pageSize=abc",
+        statuses: [302, 200],
+      })
 
       // Assert
       await waitForCurrentPage({ page, pageNumber: 1 })
@@ -1305,6 +1336,7 @@ describe("ホーム画面", () => {
       // Act: このアプリで使用しない指定も維持することを確認するため、utm_source を付ける
       page = await openPage({
         path: "/?source=zenn&page=0&pageSize=30&utm_source=test",
+        statuses: [302, 200],
       })
 
       // Assert
@@ -1468,7 +1500,8 @@ describe("ホーム画面", () => {
 // 共有先のサービスは JavaScript を実行せずに読み取る場合があるため、ブラウザを使用せず、サーバーが返す HTML を確認する
 describe("ホーム画面の OGP", () => {
   const fetchHtml = async ({ path }: { path: string }) => {
-    const response = await fetch(path)
+    const response = await fetch(path, { redirect: "manual" })
+    expect(response.status).toBe(200)
     return await response.text()
   }
 
