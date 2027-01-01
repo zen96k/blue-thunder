@@ -17,6 +17,12 @@ CREATE TABLE `__new_articles` (
 INSERT INTO `__new_articles` (`id`, `source_id`, `url`, `title`, `search_title`, `author`, `published_at`, `created_at`, `updated_at`, `last_fetched_at`)
 SELECT `id`, `source_id`, `url`, `title`, '', `author`, `published_at`, `created_at`, `updated_at`, `last_fetched_at` FROM `articles`;
 --> statement-breakpoint
+-- 削除された記事の id を再び割り当てないよう、最後に割り当てた番号の記録を引き継ぐ
+DELETE FROM `sqlite_sequence` WHERE `name` = '__new_articles';
+--> statement-breakpoint
+INSERT INTO `sqlite_sequence` (`name`, `seq`)
+SELECT '__new_articles', `seq` FROM `sqlite_sequence` WHERE `name` = 'articles';
+--> statement-breakpoint
 DROP TABLE `articles`;
 --> statement-breakpoint
 ALTER TABLE `__new_articles` RENAME TO `articles`;
