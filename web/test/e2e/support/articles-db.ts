@@ -1,4 +1,4 @@
-import { sql } from "drizzle-orm"
+import { eq, sql } from "drizzle-orm"
 import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -11,6 +11,7 @@ import { createMigratedDb } from "../../support/create-migrated-db.ts"
 type ArticleSeed = {
   sourceSlug?: "qiita" | "zenn"
   title: string
+  isLinkBroken?: boolean
   author?: string | null
   publishedAt?: Date | null
 }
@@ -70,6 +71,7 @@ export const insertArticles = async ({
       seeds.map((seed, index) => ({
         sourceId: sourceIds[seed.sourceSlug ?? "qiita"]!,
         url: `${ARTICLE_ORIGIN}/articles/${index + 1}`,
+        isLinkBroken: seed.isLinkBroken ?? false,
         title: seed.title,
         searchTitle: normalizeSearchText({ text: seed.title }),
         author: seed.author === undefined ? "alice" : seed.author,
@@ -79,9 +81,22 @@ export const insertArticles = async ({
             : seed.publishedAt,
         createdAt: FETCHED_AT,
         updatedAt: FETCHED_AT,
-        lastFetchedAt: FETCHED_AT,
+        checkedAt: FETCHED_AT,
       })),
     )
+}
+
+export const restoreBrokenArticle = async ({
+  db,
+  title,
+}: {
+  db: Db
+  title: string
+}) => {
+  await db
+    .update(articles)
+    .set({ isLinkBroken: false })
+    .where(eq(articles.title, title))
 }
 
 // 投稿日時が 1 日ずつ古くなる記事を count 件作成する。

@@ -34,7 +34,10 @@ export const fillSearchTitles = async ({ db }: { db: Db }) => {
     await db.transaction(async (tx) => {
       await tx
         .update(articles)
-        .set({ searchTitle: sql`json_each.value ->> 'searchTitle'` })
+        .set({
+          searchTitle: sql`json_each.value ->> 'searchTitle'`,
+          updatedAt: new Date(),
+        })
         .from(sql`json_each(${searchTitles})`)
         .where(sql`${articles.id} = json_each.value ->> 'id'`)
     })

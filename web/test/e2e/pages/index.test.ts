@@ -10,6 +10,7 @@ import {
   hideArticlesTable,
   insertArticles,
   restoreArticlesTable,
+  restoreBrokenArticle,
 } from "../support/articles-db.ts"
 import {
   getPagination,
@@ -1842,6 +1843,122 @@ describe("ホーム画面", () => {
         expect(await getKeywordInput().inputValue()).toBe("vue")
         expect(page.url()).toBe(url("/?keyword=vue"))
       })
+    })
+  })
+
+  describe("リンク切れの記事", () => {
+    const BROKEN_TITLES = ["Qiita の記事 3", "Zenn の記事 5"]
+
+    const buildSeeds = () =>
+      buildSeedsOfEachSource({ qiitaCount: 21, zennCount: 21 })
+
+    const insertPartlyBrokenArticles = async () => {
+      await insertArticles({
+        db,
+        seeds: buildSeeds().map((seed) => ({
+          ...seed,
+          isLinkBroken: BROKEN_TITLES.includes(seed.title),
+        })),
+      })
+    }
+
+    it("リンク切れの記事を除き、残りの記事を投稿日時の新しい順に 20 件ずつ表示する", async () => {
+      // Arrange: 投稿日時が同じ記事は、後に保存した Zenn の記事を先に表示する
+      await insertPartlyBrokenArticles()
+      const titles = Array.from({ length: 21 }, (_, index) => [
+        `Zenn の記事 ${index + 1}`,
+        `Qiita の記事 ${index + 1}`,
+      ])
+        .flat()
+        .filter((title) => !BROKEN_TITLES.includes(title))
+
+      // Act, Assert: 1 ページ目
+      page = await openPage({ path: "/" })
+      expect(await listTitles({ page })).toEqual(titles.slice(0, 20))
+      expect(await readPageCount()).toBe(2)
+
+      // Act, Assert: 2 ページ目
+      await selectPageNumber({ pageNumber: 2 })
+      expect(await listTitles({ page })).toEqual(titles.slice(20))
+    })
+
+    it("取得先で絞り込んだ場合も、リンク切れの記事を除いた件数でページに分ける", async () => {
+      // Arrange
+      await insertPartlyBrokenArticles()
+
+      // Act
+      page = await openPage({ path: "/?source=qiita" })
+
+      // Assert
+      await waitForCurrentPage({ page, pageNumber: 1 })
+      expect(await listTitles({ page })).toEqual(
+        buildSourceTitles({ name: "Qiita", from: 1, to: 21 }).filter(
+          (title) => !BROKEN_TITLES.includes(title),
+        ),
+      )
+      expect(
+        await getPagination({ page, position: "下" })
+          .getByText("2", { exact: true })
+          .count(),
+      ).toBe(0)
+    })
+
+    it("検索した場合も、リンク切れの記事を除く", async () => {
+      // Arrange: リンク切れの「Qiita の記事 3」も、キーワードを含む
+      await insertPartlyBrokenArticles()
+      page = await openPage({ path: "/" })
+
+      // Act
+      await searchWithEnter({ keyword: "qiita 3" })
+
+      // Assert
+      await waitForTitles({ titles: ["Qiita の記事 13"] })
+    })
+
+    it("リンク切れの判定が解除されると、投稿日時の順の位置に再び表示する", async () => {
+      // Arrange
+      await insertPartlyBrokenArticles()
+      page = await openPage({ path: "/?source=qiita" })
+      expect(await listTitles({ page })).not.toContain("Qiita の記事 3")
+      await restoreBrokenArticle({ db, title: "Qiita の記事 3" })
+
+      // Act
+      const response = await page.reload()
+
+      // Assert
+      expect(response!.status()).toBe(200)
+      expect(await listTitles({ page })).toEqual(
+        buildSourceTitles({ name: "Qiita", from: 1, to: 20 }),
+      )
+      expect(await readPageCount()).toBe(2)
+    })
+
+    it("ページ番号がリンク切れの記事を除いた後の範囲外であれば、1 ページ目を表示し、URL からページ番号を除く", async () => {
+      // Arrange: リンク切れの記事を含めると、42 件で 3 ページ目が存在する
+      await insertPartlyBrokenArticles()
+
+      // Act
+      page = await openPage({ path: "/?page=3", statuses: [302, 200] })
+
+      // Assert
+      await waitForCurrentPage({ page, pageNumber: 1 })
+      expect((await listTitles({ page }))[0]).toBe("Zenn の記事 1")
+      expect(page.url()).toBe(url("/"))
+    })
+
+    it("全ての記事がリンク切れであれば、記事がない旨を表示し、ページ選択を表示しない", async () => {
+      // Arrange
+      await insertArticles({
+        db,
+        seeds: buildSeeds().map((seed) => ({ ...seed, isLinkBroken: true })),
+      })
+
+      // Act
+      page = await openPage({ path: "/" })
+
+      // Assert
+      expect(await page.getByText("記事がありません").isVisible()).toBe(true)
+      expect(await page.getByRole("navigation").count()).toBe(0)
     })
   })
 
