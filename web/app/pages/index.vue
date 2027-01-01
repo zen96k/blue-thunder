@@ -20,7 +20,7 @@
           v-if="data && !error"
           class="mt-4 flex flex-wrap gap-2"
         >
-          <!-- 1 行に収まらない場合に検索だけが 1 行目に表示されるよう、検索の最小の幅を指定し、取得先と件数は 1 つの要素にまとめる -->
+          <!-- 1 行に収まらない場合に検索だけが 1 行目に表示されるよう、検索の最小の幅を指定し、取得先・表示件数・全体の件数は 1 つの要素にまとめる -->
           <form
             class="min-w-60 flex-1"
             role="search"
@@ -45,7 +45,8 @@
               />
             </UFieldGroup>
           </form>
-          <div class="flex gap-2">
+          <!-- 幅 320px などの狭い画面で横方向のスクロールが発生しないよう、収まらない場合は全体の件数を折り返す -->
+          <div class="flex flex-wrap gap-2">
             <UFieldGroup
               aria-label="取得先"
               role="group"
@@ -77,6 +78,9 @@
                 @update:model-value="selectPageSize"
               />
             </div>
+            <span class="self-center text-sm text-muted">
+              全{{ data.total.toLocaleString("ja-JP") }}件
+            </span>
           </div>
         </div>
       </div>

@@ -87,6 +87,13 @@ describe("ホーム画面", () => {
     await waitForSelectedPageSize({ label })
   }
 
+  const getTotalCount = () => page.getByText(/全[\d,]+件/)
+
+  // 全体の件数の表示は記事の取得後に更新されるため、記事の一覧の切り替わりの待機にも使用する
+  const waitForTotalCount = async ({ label }: { label: string }) => {
+    await page.getByText(label, { exact: true }).waitFor()
+  }
+
   // ページ番号は現在のページの前後だけが表示されるため、右端の「最後のページ」のリンク先からページ数を取得する
   const readPageCount = async () => {
     const href = await getPagination({ page, position: "上" })
@@ -529,7 +536,7 @@ describe("ホーム画面", () => {
       expect(page.url()).toBe(url("/"))
     })
 
-    it("一覧の表示後に、選択した取得先の記事を取得できなければ、一覧の代わりにエラーと「ホームに戻る」を表示し、URL の取得先を維持する", async () => {
+    it("一覧の表示後に、選択した取得先の記事を取得できなければ、一覧と全体の件数の代わりにエラーと「ホームに戻る」を表示し、URL の取得先を維持する", async () => {
       // Arrange
       await restoreArticlesTable({ db })
       page = await openPage({ path: "/", apiStatuses: [500] })
@@ -542,6 +549,7 @@ describe("ホーム画面", () => {
       // Assert
       await page.getByText("記事を取得できませんでした").waitFor()
       expect(await page.getByRole("listitem").count()).toBe(0)
+      expect(await getTotalCount().count()).toBe(0)
       expect(await getHomeLink().isVisible()).toBe(true)
       expect(page.url()).toBe(url("/?source=zenn"))
     })
@@ -1243,7 +1251,104 @@ describe("ホーム画面", () => {
     })
   })
 
-  describe("検索・取得先・表示件数の配置", () => {
+  describe("全体の件数", () => {
+    const buildSeeds = () => [
+      ...buildSeedsOfEachSource({ qiitaCount: 15, zennCount: 15 }),
+      ...buildSeedsOfEachSource({ qiitaCount: 10, zennCount: 5 }).map(
+        (seed) => ({ ...seed, title: `Vue 入門：${seed.title}` }),
+      ),
+    ]
+
+    beforeEach(async () => {
+      await insertArticles({ db, seeds: buildSeeds() })
+    })
+
+    it("検索も絞り込みもしていなければ、全ての記事の件数を表示する", async () => {
+      // Act
+      page = await openPage({ path: "/" })
+
+      // Assert
+      expect(await getTotalCount().innerText()).toBe("全45件")
+    })
+
+    it("検索や取得先の選択をすると、条件に一致する記事の件数を表示する", async () => {
+      // Arrange
+      page = await openPage({ path: "/" })
+
+      // Act, Assert: 検索
+      await searchWithEnter({ keyword: "vue" })
+      await waitForTotalCount({ label: "全15件" })
+
+      // Act, Assert: 取得先の選択
+      await selectSource({ name: "Qiita" })
+      expect(await getTotalCount().innerText()).toBe("全10件")
+    })
+
+    it("ページや表示件数を切り替えても、件数は変わらない", async () => {
+      // Arrange
+      page = await openPage({ path: "/" })
+
+      // Act, Assert: ページの切り替え
+      await selectPageNumber({ pageNumber: 2 })
+      expect(await getTotalCount().innerText()).toBe("全45件")
+
+      // Act, Assert: 表示件数の切り替え
+      await selectPageSize({ label: "50件" })
+      expect(await getTotalCount().innerText()).toBe("全45件")
+    })
+
+    it("取得が完了するまで前の件数と一覧を維持し、完了後に件数と一覧を一緒に切り替える", async () => {
+      // Arrange
+      page = await openPage({ path: "/" })
+      const previousTitles = await listTitles({ page })
+      const release = await holdArticles()
+
+      // Act
+      await getSourceLink({ name: "Zenn" }).click()
+      await getProgressBar().waitFor()
+
+      // Assert
+      await waitForTotalCount({ label: "全45件" })
+      expect(await listTitles({ page })).toEqual(previousTitles)
+      release()
+      await waitForTotalCount({ label: "全20件" })
+      const titles = await listTitles({ page })
+      expect(titles).toHaveLength(20)
+      expect(titles.every((title) => title.includes("Zenn"))).toBe(true)
+    })
+
+    it("条件に一致する記事がなければ、0 件と表示する", async () => {
+      // Arrange
+      page = await openPage({ path: "/" })
+
+      // Act
+      await searchWithEnter({ keyword: "react" })
+
+      // Assert
+      await page.getByText("記事がありません").waitFor()
+      expect(await getTotalCount().innerText()).toBe("全0件")
+    })
+
+    it("リンク切れの記事を、件数に含めない", async () => {
+      // Arrange
+      await deleteArticles({ db })
+      await insertArticles({
+        db,
+        seeds: [
+          ...buildSeeds(),
+          { title: "リンク切れの記事", isLinkBroken: true },
+        ],
+      })
+
+      // Act
+      page = await openPage({ path: "/" })
+
+      // Assert
+      expect(await getTotalCount().innerText()).toBe("全45件")
+    })
+  })
+
+  describe("検索・取得先・表示件数・全体の件数の配置", () => {
     const readBoxes = async () => {
       const heading = await page
         .getByRole("heading", { name: "記事一覧" })
@@ -1251,6 +1356,7 @@ describe("ホーム画面", () => {
       const search = await page.getByRole("search").boundingBox()
       const source = await getSourceSelector().boundingBox()
       const pageSize = await getPageSizeSelect().boundingBox()
+      const totalCount = await getTotalCount().boundingBox()
       const list = await page
         .getByRole("list")
         .filter({ has: page.getByRole("listitem") })
@@ -1260,6 +1366,7 @@ describe("ホーム画面", () => {
         search: search!,
         source: source!,
         pageSize: pageSize!,
+        totalCount: totalCount!,
         list: list!,
       }
     }
@@ -1278,12 +1385,17 @@ describe("ホーム画面", () => {
     }
 
     const expectSingleRow = async () => {
-      const { heading, search, source, pageSize, list } = await readBoxes()
+      const { heading, search, source, pageSize, totalCount, list } =
+        await readBoxes()
       expectAbove({ upper: heading, lower: search })
       expectLeftOf({ left: search, right: source })
       expectLeftOf({ left: source, right: pageSize })
+      expectLeftOf({ left: pageSize, right: totalCount })
       expect(search.x).toBeCloseTo(list.x, 0)
-      expect(pageSize.x + pageSize.width).toBeCloseTo(list.x + list.width, 0)
+      expect(totalCount.x + totalCount.width).toBeCloseTo(
+        list.x + list.width,
+        0,
+      )
     }
 
     const expectTwoRows = async () => {
@@ -1300,7 +1412,7 @@ describe("ホーム画面", () => {
       await insertArticles({ db, seeds: buildDatedSeeds({ count: 45 }) })
     })
 
-    it("幅 1100px の画面では、見出しの下の行に、検索・取得先・表示件数をこの順に並べる", async () => {
+    it("幅 1100px の画面では、見出しの下の行に、検索・取得先・表示件数・全体の件数をこの順に並べる", async () => {
       // Arrange
       page = await openPage({ path: "/" })
 
@@ -1312,7 +1424,7 @@ describe("ホーム画面", () => {
       expect(await readPageWidth()).toBe(1100)
     })
 
-    it("幅 640px の画面では、見出しの下の行に、検索・取得先・表示件数をこの順に並べる", async () => {
+    it("幅 640px の画面では、見出しの下の行に、検索・取得先・表示件数・全体の件数をこの順に並べる", async () => {
       // Arrange
       page = await openPage({ path: "/" })
 
@@ -1324,7 +1436,7 @@ describe("ホーム画面", () => {
       expect(await readPageWidth()).toBe(640)
     })
 
-    it("幅 390px の画面では、検索を画面の幅で表示し、その下の行に取得先と表示件数を並べる", async () => {
+    it("幅 390px の画面では、検索を画面の幅で表示し、その下の行に取得先・表示件数・全体の件数を並べる", async () => {
       // Arrange
       page = await openPage({ path: "/" })
 
@@ -1333,6 +1445,8 @@ describe("ホーム画面", () => {
 
       // Assert
       await expectTwoRows()
+      const { pageSize, totalCount } = await readBoxes()
+      expectLeftOf({ left: pageSize, right: totalCount })
       expect(await readPageWidth()).toBe(390)
     })
 
@@ -1348,6 +1462,23 @@ describe("ホーム画面", () => {
       await expectTwoRows()
       expect(await readPageWidth()).toBe(320)
       expect(await listTitles({ page })).toHaveLength(45)
+    })
+
+    it("幅 320px の画面で全体の件数が 4 桁であれば、3 桁ごとにカンマで区切り、表示件数の次の行に折り返す", async () => {
+      // Arrange
+      await deleteArticles({ db })
+      await insertArticles({ db, seeds: buildDatedSeeds({ count: 1234 }) })
+      page = await openPage({ path: "/" })
+
+      // Act
+      await page.setViewportSize({ width: 320, height: 568 })
+
+      // Assert
+      expect(await getTotalCount().innerText()).toBe("全1,234件")
+      await expectTwoRows()
+      const { pageSize, totalCount } = await readBoxes()
+      expectAbove({ upper: pageSize, lower: totalCount })
+      expect(await readPageWidth()).toBe(320)
     })
   })
 
