@@ -1,0 +1,169 @@
+import { describe, expect, it } from "vitest"
+import { parseArticlePage } from "../../../../server/articles/parse-article-page.ts"
+
+const buildQiitaHtml = ({ pageData }: { pageData: unknown }) =>
+  `<html><script type="application/json">{"other":1}</script>
+<script type="application/json" data-js-react-on-rails-store="AppStoreWithReactOnRails">${JSON.stringify(pageData)}</script></html>`
+
+const buildZennHtml = ({ pageProps }: { pageProps: unknown }) =>
+  `<html><script>window.other = 1</script>
+<script id="__NEXT_DATA__" type="application/json">${JSON.stringify({ props: { pageProps } })}</script></html>`
+
+const EMPTY_PAGE = { title: null, author: null, publishedAt: null }
+
+describe("parseArticlePage", () => {
+  it("Qiita の記事から、タイトル・ユーザー ID・投稿日時を取得する", () => {
+    // Arrange
+    const html = buildQiitaHtml({
+      pageData: {
+        article: {
+          article: {
+            title: "記事 1",
+            publishedAt: "2026-12-01T09:00:00+09:00",
+            author: { urlName: "alice", name: "アリス" },
+          },
+        },
+      },
+    })
+
+    // Act
+    const page = parseArticlePage({ sourceSlug: "qiita", html })
+
+    // Assert
+    expect(page).toEqual({
+      title: "記事 1",
+      author: "alice",
+      publishedAt: new Date("2026-12-01T00:00:00.000Z"),
+    })
+  })
+
+  it("Zenn の記事から、タイトル・表示名・投稿日時を取得する", () => {
+    // Arrange
+    const html = buildZennHtml({
+      pageProps: {
+        article: {
+          title: "記事 2",
+          publishedAt: "2026-12-02T09:00:00.123+09:00",
+        },
+        user: { username: "bob", name: "ボブ" },
+      },
+    })
+
+    // Act
+    const page = parseArticlePage({ sourceSlug: "zenn", html })
+
+    // Assert
+    expect(page).toEqual({
+      title: "記事 2",
+      author: "ボブ",
+      publishedAt: new Date("2026-12-02T00:00:00.123Z"),
+    })
+  })
+
+  it("Zenn の本から、タイトル・表示名・投稿日時を取得する", () => {
+    // Arrange
+    const html = buildZennHtml({
+      pageProps: {
+        book: { title: "本 1", publishedAt: "2026-12-03T00:00:00.000Z" },
+        user: { name: "ボブ" },
+      },
+    })
+
+    // Act
+    const page = parseArticlePage({ sourceSlug: "zenn", html })
+
+    // Assert
+    expect(page).toEqual({
+      title: "本 1",
+      author: "ボブ",
+      publishedAt: new Date("2026-12-03T00:00:00.000Z"),
+    })
+  })
+
+  it("タイトルと著者の前後の空白を除く", () => {
+    // Arrange
+    const html = buildZennHtml({
+      pageProps: { article: { title: " 記事 2 " }, user: { name: " ボブ " } },
+    })
+
+    // Act
+    const page = parseArticlePage({ sourceSlug: "zenn", html })
+
+    // Assert
+    expect(page).toEqual({ title: "記事 2", author: "ボブ", publishedAt: null })
+  })
+
+  it("空の文字列・空白だけの文字列・日時として正しくない文字列は、null とする", () => {
+    // Arrange
+    const html = buildZennHtml({
+      pageProps: {
+        article: { title: "", publishedAt: "不明" },
+        user: { name: " " },
+      },
+    })
+
+    // Act
+    const page = parseArticlePage({ sourceSlug: "zenn", html })
+
+    // Assert
+    expect(page).toEqual(EMPTY_PAGE)
+  })
+
+  it("文字列でない値は、null とする", () => {
+    // Arrange
+    const html = buildQiitaHtml({
+      pageData: {
+        article: {
+          article: { title: 1, publishedAt: null, author: { urlName: {} } },
+        },
+      },
+    })
+
+    // Act
+    const page = parseArticlePage({ sourceSlug: "qiita", html })
+
+    // Assert
+    expect(page).toEqual(EMPTY_PAGE)
+  })
+
+  it("Qiita のページに埋め込まれたデータの構造が異なれば、全ての項目を null とする", () => {
+    // Arrange
+    const html = buildQiitaHtml({ pageData: {} })
+
+    // Act
+    const page = parseArticlePage({ sourceSlug: "qiita", html })
+
+    // Assert
+    expect(page).toEqual(EMPTY_PAGE)
+  })
+
+  it("Qiita のページにデータが埋め込まれていなければ、全ての項目を null とする", () => {
+    // Act
+    const page = parseArticlePage({
+      sourceSlug: "qiita",
+      html: "<html></html>",
+    })
+
+    // Assert
+    expect(page).toEqual(EMPTY_PAGE)
+  })
+
+  it("Zenn のページに埋め込まれたデータの形式が正しくなければ、全ての項目を null とする", () => {
+    // Arrange
+    const html = '<script id="__NEXT_DATA__" type="application/json">{</script>'
+
+    // Act
+    const page = parseArticlePage({ sourceSlug: "zenn", html })
+
+    // Assert
+    expect(page).toEqual(EMPTY_PAGE)
+  })
+
+  it("対応していない取得先であれば、例外を送出する", () => {
+    // Act
+    const act = () => parseArticlePage({ sourceSlug: "unknown", html: "" })
+
+    // Assert
+    expect(act).toThrow("ページの形式に対応していない取得先です")
+  })
+})
