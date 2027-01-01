@@ -5,10 +5,12 @@ import { createArticlesDb, deleteArticles } from "./articles-db.ts"
 
 // アプリをビルドし、テスト専用の DB に接続して起動する。
 // DB の記事は各テストの前に全て削除する。
-// plugins には、テストのためにアプリに追加する Nuxt のプラグインのパスを指定する
+// plugins には、テストのためにアプリに追加する Nuxt のプラグインのパスを指定する。
+// serverMiddlewares には、テストのためにアプリに追加するサーバーのミドルウェアのパスを指定する
 export const setupApp = async ({
   plugins = [],
-}: { plugins?: string[] } = {}) => {
+  serverMiddlewares = [],
+}: { plugins?: string[]; serverMiddlewares?: string[] } = {}) => {
   const { db, databaseUrl, removeDb } = await createArticlesDb()
 
   // afterAll は登録と逆の順に実行される。
@@ -20,7 +22,13 @@ export const setupApp = async ({
   await setup({
     rootDir: join(import.meta.dirname, "../../.."),
     browser: true,
-    nuxtConfig: { plugins },
+    nuxtConfig: {
+      plugins,
+      serverHandlers: serverMiddlewares.map((handler) => ({
+        middleware: true,
+        handler,
+      })),
+    },
     // シェルや web/.env に本番の接続情報が設定されていても使用しないよう、トークンも上書きする
     env: { NUXT_DATABASE_URL: databaseUrl, NUXT_DATABASE_AUTH_TOKEN: "" },
   })
