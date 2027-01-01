@@ -1,4 +1,5 @@
 import { fetch, url } from "@nuxt/test-utils/e2e"
+import { join } from "node:path"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import {
   ARTICLE_ORIGIN,
@@ -21,8 +22,13 @@ import {
   type PaginationPosition,
 } from "../../support/page.ts"
 import { setupApp } from "../../support/setup-app.ts"
+import { UNAVAILABLE_API_HEADER } from "../../support/unavailable-api-middleware.ts"
 
-const { db } = await setupApp()
+const { db } = await setupApp({
+  serverMiddlewares: [
+    join(import.meta.dirname, "../../support/unavailable-api-middleware.ts"),
+  ],
+})
 
 describe("ホーム画面", () => {
   let page: Page
@@ -376,17 +382,21 @@ describe("ホーム画面", () => {
       expect(await getRetryButton().isVisible()).toBe(true)
     })
 
-    it("記事の API と同じステータスコードを返す", async () => {
-      // Arrange
-      page = await openPage({ path: "/", statuses: [500] })
-      const apiResponse = await fetch("/api/articles")
+    it("記事の API が 503 を返しても、画面は 500 を返す", async () => {
+      // Arrange: DB の障害による 500 と区別するため、DB は正常な状態に戻す
+      await restoreArticlesTable({ db })
+      page = await openPage({ path: "/" })
+      const headers = { [UNAVAILABLE_API_HEADER]: "true" }
+      await page.setExtraHTTPHeaders(headers)
+      const apiResponse = await fetch("/api/articles", { headers })
 
       // Act
       const response = await page.goto(url("/"))
 
       // Assert
-      expect(apiResponse.status).toBe(500)
+      expect(apiResponse.status).toBe(503)
       expect(response!.status()).toBe(500)
+      expect(await isErrorVisible()).toBe(true)
     })
 
     it("取得できる状態で再試行すると、URL のページ番号の記事を表示する", async () => {

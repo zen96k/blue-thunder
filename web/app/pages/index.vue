@@ -195,10 +195,9 @@
   })
 
   // 取得に失敗しても画面は描画できるため、既定では 200 を返す。
-  // 画面の外からも失敗を判別できるよう、API のステータスコードを引き継ぐ
-  const event = useRequestEvent()
-  if (event && error.value) {
-    setResponseStatus(event, error.value.status)
+  // 画面の外からも失敗を判別できるよう、500 を返す
+  if (import.meta.server && error.value) {
+    setResponseStatus(useRequestEvent()!, 500)
   }
 
   /**
