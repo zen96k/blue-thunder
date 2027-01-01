@@ -262,18 +262,25 @@ export const refreshArticles = async ({ db }: { db: Db }) => {
   const sourceRows = await db.select().from(sources)
   const failedSourceSlugs: string[] = []
 
-  const sourceChecks = sourceRows.map((source) => ({
-    source,
-    checkPromise: checkArticles({ db, source }),
-  }))
-  // 1 つの取得先で失敗しても、他の取得先の確認が終了するまで待機する
-  await Promise.allSettled(sourceChecks.map(({ checkPromise }) => checkPromise))
+  // 取得先ごとに並行して確認し、全ての確認が終了するまで待機する。
+  // 1 つの取得先で失敗しても、他の取得先の確認は継続する
+  const sourceChecks = await Promise.all(
+    sourceRows.map(async (source) => {
+      const [checkResult] = await Promise.allSettled([
+        checkArticles({ db, source }),
+      ])
+      return { source, checkResult }
+    }),
+  )
 
   // 並行して保存すると、DB のロックのエラーになる場合があるため、取得先ごとに順に保存する
-  for (const { source, checkPromise } of sourceChecks) {
+  for (const { source, checkResult } of sourceChecks) {
     // 1 つの取得先で失敗しても、他の取得先の処理は継続する
     try {
-      const { checks, abortReason } = await checkPromise
+      if (checkResult.status === "rejected") {
+        throw checkResult.reason
+      }
+      const { checks, abortReason } = checkResult.value
       const checkedArticles = checks.map(buildCheckedArticle)
       await saveCheckedArticles({ db, checkedArticles })
       logCheckCounts({ source, checks, checkedArticles })
