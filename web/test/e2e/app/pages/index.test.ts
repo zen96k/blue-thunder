@@ -11,7 +11,7 @@ import {
   insertArticles,
   restoreArticlesTable,
   restoreBrokenArticle,
-} from "../support/articles-db.ts"
+} from "../../support/articles-db.ts"
 import {
   getPagination,
   listTitles,
@@ -19,8 +19,8 @@ import {
   waitForCurrentPage,
   type Page,
   type PaginationPosition,
-} from "../support/page.ts"
-import { setupApp } from "../support/setup-app.ts"
+} from "../../support/page.ts"
+import { setupApp } from "../../support/setup-app.ts"
 
 const { db } = await setupApp()
 

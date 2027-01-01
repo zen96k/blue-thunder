@@ -4,15 +4,15 @@ import {
   buildDatedSeeds,
   buildTitles,
   insertArticles,
-} from "../support/articles-db.ts"
+} from "../../support/articles-db.ts"
 import {
   listTitles,
   openPage,
   waitForCurrentPage,
   type ColorScheme,
   type Page,
-} from "../support/page.ts"
-import { setupApp } from "../support/setup-app.ts"
+} from "../../support/page.ts"
+import { setupApp } from "../../support/setup-app.ts"
 
 type ThemeLabel = "システム" | "ライト" | "ダーク"
 

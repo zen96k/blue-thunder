@@ -1,12 +1,12 @@
 import { url } from "@nuxt/test-utils/e2e"
 import { join } from "node:path"
 import { afterEach, describe, expect, it } from "vitest"
-import { openPage, type Page } from "./support/page.ts"
-import { setupApp } from "./support/setup-app.ts"
-import { ERROR_MESSAGE, ERROR_PATH } from "./support/throw-error-plugin.ts"
+import { openPage, type Page } from "../support/page.ts"
+import { setupApp } from "../support/setup-app.ts"
+import { ERROR_MESSAGE, ERROR_PATH } from "../support/throw-error-plugin.ts"
 
 await setupApp({
-  plugins: [join(import.meta.dirname, "support/throw-error-plugin.ts")],
+  plugins: [join(import.meta.dirname, "../support/throw-error-plugin.ts")],
 })
 
 describe("エラー画面", () => {
