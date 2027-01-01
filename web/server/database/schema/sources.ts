@@ -1,6 +1,5 @@
 import { integer, sqliteTable, text } from "drizzle-orm/sqlite-core"
 
-// 取得先をデータとして保持し、取得先の追加時にアプリのコードを変更せずに済むようにする
 export const sources = sqliteTable("sources", {
   // 取得先の ID
   id: integer().primaryKey({ autoIncrement: true }),
