@@ -40,11 +40,12 @@ describe("検索用のタイトルを保存するスクリプト", () => {
       .values({
         sourceId: source!.id,
         url: "https://example.com/articles/1",
+        isLinkBroken: false,
         title: "Vue 入門",
         searchTitle: "",
         createdAt: fetchedAt,
         updatedAt: fetchedAt,
-        lastFetchedAt: fetchedAt,
+        checkedAt: fetchedAt,
       })
 
     // Act: スクリプトは読み込み時に実行される

@@ -91,13 +91,14 @@ const buildArticleRow = ({
     row: {
       sourceId: source.id,
       url: removeTrackingParams({ url }),
+      isLinkBroken: false,
       title,
       searchTitle: normalizeSearchText({ text: title }),
       author: item.authors[0]?.name ?? null,
       publishedAt: item.published,
       createdAt: fetchedAt,
       updatedAt: fetchedAt,
-      lastFetchedAt: fetchedAt,
+      checkedAt: fetchedAt,
     },
   }
 }
@@ -153,7 +154,10 @@ const logExclusions = ({
   )
 }
 
-/** 記事の行を URL をキーに追加または更新する。 */
+/**
+ * 記事の行を URL をキーに追加または更新する。
+ * 既存の記事は、タイトル・著者・投稿日時のいずれかが異なる場合だけ更新する。
+ */
 const saveArticles = async ({
   db,
   rows,
@@ -179,16 +183,11 @@ const saveArticles = async ({
           // フィードから著者や投稿日時が欠落しても、以前に取得した値を保持する
           author: sql`coalesce(excluded.author, ${articles.author})`,
           publishedAt: sql`coalesce(excluded.published_at, ${articles.publishedAt})`,
-          lastFetchedAt: sql`excluded.last_fetched_at`,
-          // last_fetched_at は毎回進める必要があるため、setWhere で更新全体を抑止せず、updated_at のみを条件で切り替える
-          updatedAt: sql`case
-            when excluded.title is not ${articles.title}
-              or (excluded.author is not null and excluded.author is not ${articles.author})
-              or (excluded.published_at is not null and excluded.published_at is not ${articles.publishedAt})
-            then excluded.last_fetched_at
-            else ${articles.updatedAt}
-          end`,
+          updatedAt: sql`excluded.updated_at`,
         },
+        setWhere: sql`excluded.title is not ${articles.title}
+          or (excluded.author is not null and excluded.author is not ${articles.author})
+          or (excluded.published_at is not null and excluded.published_at is not ${articles.publishedAt})`,
       })
   })
 }
@@ -230,7 +229,6 @@ const importSource = async ({
  * GitHub Actions からも実行するため、Nuxt の useDb() ではなく DB の接続を引数で受け取る。
  */
 export const importArticles = async ({ db }: { db: Db }) => {
-  // 同じ回に取得した記事を last_fetched_at で判別できるよう、1 回の取得では全記事に同一の日時を設定する
   const fetchedAt = new Date()
   const failedSourceSlugs: string[] = []
 

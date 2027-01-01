@@ -62,7 +62,7 @@ const resolvePageSize = ({ pageSize }: { pageSize: unknown }) =>
   PAGE_SIZES.find((value) => String(value) === pageSize) ?? DEFAULT_PAGE_SIZE
 
 /**
- * 記事を公開日時の新しい順（公開日時のない記事は末尾）に 1 ページ分返す。
+ * リンク切れの記事を除き、記事を公開日時の新しい順（公開日時のない記事は末尾）に 1 ページ分返す。
  * keyword を指定すると、空白で区切った全ての語をタイトルに含む記事に限定する。
  * keyword が不正の場合は限定せず、応答の keyword を null とする。
  * source に取得先の slug を指定すると、その取得先の記事に限定する。
@@ -90,6 +90,7 @@ export const listArticles = async ({
   const appliedSource = sourceRows.find((row) => row.slug === source)
   const appliedKeyword = resolveKeyword({ keyword })
   const condition = and(
+    eq(articles.isLinkBroken, false),
     appliedKeyword === null
       ? undefined
       : buildKeywordCondition({ keyword: appliedKeyword }),

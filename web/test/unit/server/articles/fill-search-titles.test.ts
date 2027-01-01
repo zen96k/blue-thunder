@@ -7,6 +7,7 @@ import { sources } from "../../../../server/database/schema/sources.ts"
 import { createMigratedDb } from "../../../support/create-migrated-db.ts"
 
 const FETCHED_AT = new Date("2026-12-20T00:00:00.000Z")
+const FILLED_AT = new Date("2026-12-21T00:00:00.000Z")
 
 let db: Db
 
@@ -24,9 +25,10 @@ const insertArticles = async ({
         url: `https://example.com/articles/${index + 1}`,
         title,
         searchTitle,
+        isLinkBroken: false,
         createdAt: FETCHED_AT,
         updatedAt: FETCHED_AT,
-        lastFetchedAt: FETCHED_AT,
+        checkedAt: FETCHED_AT,
       })),
     )
 }
@@ -37,15 +39,17 @@ const listSavedArticles = async () =>
 describe("fillSearchTitles", () => {
   beforeEach(async () => {
     db = await createMigratedDb({ url: ":memory:" })
+    vi.useFakeTimers({ toFake: ["Date"], now: FILLED_AT })
     vi.spyOn(console, "log").mockImplementation(() => {})
   })
 
   afterEach(() => {
+    vi.useRealTimers()
     vi.restoreAllMocks()
     db.$client.close()
   })
 
-  it("検索用のタイトルが空文字または計算した値と異なる記事だけを更新し、更新した件数を出力する", async () => {
+  it("検索用のタイトルが空文字または計算した値と異なる記事だけの検索用のタイトルと updated_at を更新し、更新した件数を出力する", async () => {
     // Arrange
     await insertArticles({
       seeds: [
@@ -59,10 +63,10 @@ describe("fillSearchTitles", () => {
     // Act
     await fillSearchTitles({ db })
 
-    // Assert: updated_at など、検索用のタイトル以外の値は変更しない
+    // Assert: 検索用のタイトルと updated_at 以外の値は変更しない
     expect(await listSavedArticles()).toEqual([
-      { ...savedRows[0], searchTitle: "vue 入門" },
-      { ...savedRows[1], searchTitle: "でーたの基礎" },
+      { ...savedRows[0], searchTitle: "vue 入門", updatedAt: FILLED_AT },
+      { ...savedRows[1], searchTitle: "でーたの基礎", updatedAt: FILLED_AT },
       savedRows[2],
     ])
     expect(vi.mocked(console.log).mock.calls).toEqual([

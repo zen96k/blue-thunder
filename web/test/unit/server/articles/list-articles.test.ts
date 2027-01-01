@@ -10,6 +10,7 @@ let db: Db
 
 type ArticleSeed = {
   sourceSlug?: string
+  isLinkBroken?: boolean
   title?: string
   searchTitle?: string
   author?: string | null
@@ -26,6 +27,7 @@ const insertArticles = async ({ seeds }: { seeds: ArticleSeed[] }) => {
   const rows = seeds.map(({ title, ...seed }, index) => ({
     sourceId: sourceIds[seed.sourceSlug ?? "qiita"]!,
     url: `https://example.com/articles/${index + 1}`,
+    isLinkBroken: seed.isLinkBroken ?? false,
     title: title ?? `記事 ${index + 1}`,
     searchTitle:
       seed.searchTitle ??
@@ -39,7 +41,7 @@ const insertArticles = async ({ seeds }: { seeds: ArticleSeed[] }) => {
           : new Date(seed.publishedAt),
     createdAt: FETCHED_AT,
     updatedAt: FETCHED_AT,
-    lastFetchedAt: FETCHED_AT,
+    checkedAt: FETCHED_AT,
   }))
   if (rows.length > 0) {
     await db.insert(articles).values(rows)
@@ -815,6 +817,63 @@ describe("listArticles", () => {
       // Assert
       expect(result.keyword).toBeNull()
       expect(result.total).toBe(2)
+    })
+  })
+
+  describe("リンク切れの記事", () => {
+    it("リンク切れの記事を除いてページに分割し、件数にも含めない", async () => {
+      // Arrange
+      await insertArticles({
+        seeds: buildDatedSeeds({ count: 22 }).map((seed, index) => ({
+          ...seed,
+          isLinkBroken: index === 0,
+        })),
+      })
+
+      // Act
+      const result = await listArticles({ db, page: "2" })
+
+      // Assert
+      expect(result.total).toBe(21)
+      expect(result.articles.map((article) => article.title)).toEqual([
+        "記事 22",
+      ])
+    })
+
+    it("取得先とキーワードを指定した場合も、リンク切れの記事を除く", async () => {
+      // Arrange
+      await insertArticles({
+        seeds: [
+          { title: "Vue 入門", isLinkBroken: true },
+          { title: "Vue 応用" },
+        ],
+      })
+
+      // Act
+      const result = await listArticles({
+        db,
+        keyword: "vue",
+        source: "qiita",
+        page: "1",
+      })
+
+      // Assert
+      expect(result.total).toBe(1)
+      expect(result.articles.map((article) => article.title)).toEqual([
+        "Vue 応用",
+      ])
+    })
+
+    it("全ての記事がリンク切れであれば、件数 0・空の一覧を返す", async () => {
+      // Arrange
+      await insertArticles({ seeds: [{ isLinkBroken: true }] })
+
+      // Act
+      const result = await listArticles({ db, page: "1" })
+
+      // Assert
+      expect(result.total).toBe(0)
+      expect(result.articles).toEqual([])
     })
   })
 

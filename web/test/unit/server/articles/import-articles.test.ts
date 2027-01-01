@@ -269,25 +269,27 @@ describe("importArticles", () => {
           id: expect.any(Number),
           sourceId: sourceIds.qiita,
           url: "https://qiita.com/alice/items/1",
+          isLinkBroken: false,
           title: "記事 1",
           searchTitle: "記事 1",
           author: "alice",
           publishedAt: new Date("2026-12-01T00:00:00.000Z"),
           createdAt: fetchedAt,
           updatedAt: fetchedAt,
-          lastFetchedAt: fetchedAt,
+          checkedAt: fetchedAt,
         },
         {
           id: expect.any(Number),
           sourceId: sourceIds.zenn,
           url: "https://zenn.dev/bob/articles/1",
+          isLinkBroken: false,
           title: "記事 2",
           searchTitle: "記事 2",
           author: "bob",
           publishedAt: new Date("2026-12-02T00:00:00.000Z"),
           createdAt: fetchedAt,
           updatedAt: fetchedAt,
-          lastFetchedAt: fetchedAt,
+          checkedAt: fetchedAt,
         },
       ])
     })
@@ -637,51 +639,20 @@ describe("importArticles", () => {
     // どのケースも、1 回目の状態を Arrange の最後で確認し、2 回目の後は行全体を 1 回目の行と比較する。
     // 1 回目に保存しなかったり値を取り違えたりしても、2 回目の結果だけを確認すると通過してしまうため
 
-    it("内容が変化しなければ、last_fetched_at だけを進める", async () => {
+    it("内容が変化しなければ、更新しない", async () => {
       // Arrange
       stubFeeds({ qiita: [QIITA_ENTRY] })
       await importArticles({ db })
       vi.setSystemTime(new Date(SECOND_FETCHED_AT))
       stubFeeds({ qiita: [QIITA_ENTRY] })
       const [firstRow] = await listSavedArticles({ db })
-      expect(firstRow).toMatchObject({
-        updatedAt: new Date(FIRST_FETCHED_AT),
-        lastFetchedAt: new Date(FIRST_FETCHED_AT),
-      })
+      expect(firstRow).toMatchObject({ updatedAt: new Date(FIRST_FETCHED_AT) })
 
       // Act
       await importArticles({ db })
 
       // Assert
-      expect(await listSavedArticles({ db })).toEqual([
-        { ...firstRow, lastFetchedAt: new Date(SECOND_FETCHED_AT) },
-      ])
-    })
-
-    it("検索用のタイトルが空文字の記事は、検索用のタイトルを保存し、updated_at は変更しない", async () => {
-      // Arrange: 検索用のタイトルの列を追加した直後の、保存済みの記事の状態にする
-      stubFeeds({ qiita: [QIITA_ENTRY] })
-      await importArticles({ db })
-      await db.update(articles).set({ searchTitle: "" })
-      vi.setSystemTime(new Date(SECOND_FETCHED_AT))
-      stubFeeds({ qiita: [QIITA_ENTRY] })
-      const [firstRow] = await listSavedArticles({ db })
-      expect(firstRow).toMatchObject({
-        searchTitle: "",
-        updatedAt: new Date(FIRST_FETCHED_AT),
-      })
-
-      // Act
-      await importArticles({ db })
-
-      // Assert
-      expect(await listSavedArticles({ db })).toEqual([
-        {
-          ...firstRow,
-          searchTitle: "記事 1",
-          lastFetchedAt: new Date(SECOND_FETCHED_AT),
-        },
-      ])
+      expect(await listSavedArticles({ db })).toEqual([firstRow])
     })
 
     it("タイトルが変更されたら、タイトル・検索用のタイトル・updated_at を更新する", async () => {
@@ -706,7 +677,31 @@ describe("importArticles", () => {
           title: "記事 1（改訂）",
           searchTitle: "記事 1(改訂)",
           updatedAt: new Date(SECOND_FETCHED_AT),
-          lastFetchedAt: new Date(SECOND_FETCHED_AT),
+        },
+      ])
+    })
+
+    it("リンク切れの記事のタイトルが変更されたら、リンク切れの判定と checked_at を維持して更新する", async () => {
+      // Arrange
+      stubFeeds({ qiita: [QIITA_ENTRY] })
+      await importArticles({ db })
+      await db.update(articles).set({ isLinkBroken: true })
+      const [firstRow] = await listSavedArticles({ db })
+      vi.setSystemTime(new Date(SECOND_FETCHED_AT))
+      stubFeeds({ qiita: [{ ...QIITA_ENTRY, title: "変更後の記事 1" }] })
+
+      // Act
+      await importArticles({ db })
+
+      // Assert
+      expect(await listSavedArticles({ db })).toEqual([
+        {
+          ...firstRow,
+          isLinkBroken: true,
+          title: "変更後の記事 1",
+          searchTitle: "変更後の記事 1",
+          updatedAt: new Date(SECOND_FETCHED_AT),
+          checkedAt: new Date(FIRST_FETCHED_AT),
         },
       ])
     })
@@ -732,7 +727,6 @@ describe("importArticles", () => {
           ...firstRow,
           author: "alice2",
           updatedAt: new Date(SECOND_FETCHED_AT),
-          lastFetchedAt: new Date(SECOND_FETCHED_AT),
         },
       ])
     })
@@ -760,7 +754,6 @@ describe("importArticles", () => {
           ...firstRow,
           publishedAt: new Date("2026-12-03T00:00:00.000Z"),
           updatedAt: new Date(SECOND_FETCHED_AT),
-          lastFetchedAt: new Date(SECOND_FETCHED_AT),
         },
       ])
     })
@@ -781,10 +774,7 @@ describe("importArticles", () => {
       await importArticles({ db })
 
       // Assert
-      // 著者のない記事を読み飛ばしただけでは last_fetched_at が進まないため、行全体の比較で 2 回目の取得が反映されたことも確認する
-      expect(await listSavedArticles({ db })).toEqual([
-        { ...firstRow, lastFetchedAt: new Date(SECOND_FETCHED_AT) },
-      ])
+      expect(await listSavedArticles({ db })).toEqual([firstRow])
     })
 
     it("フィードから投稿日時が欠落しても、以前に保存した投稿日時を保持し、updated_at も変更しない", async () => {
@@ -803,9 +793,33 @@ describe("importArticles", () => {
       await importArticles({ db })
 
       // Assert
-      // 投稿日時のない記事を読み飛ばしただけでは last_fetched_at が進まないため、行全体の比較で 2 回目の取得が反映されたことも確認する
+      expect(await listSavedArticles({ db })).toEqual([firstRow])
+    })
+
+    it("タイトルが変更され、著者と投稿日時が欠落していたら、以前に保存した著者と投稿日時を保持し、タイトルを更新する", async () => {
+      // Arrange
+      stubFeeds({ qiita: [QIITA_ENTRY] })
+      await importArticles({ db })
+      vi.setSystemTime(new Date(SECOND_FETCHED_AT))
+      stubFeeds({ qiita: [{ url: QIITA_ENTRY.url, title: "変更後の記事 1" }] })
+      const [firstRow] = await listSavedArticles({ db })
+      expect(firstRow).toMatchObject({
+        title: "記事 1",
+        author: "alice",
+        publishedAt: new Date("2026-12-01T00:00:00.000Z"),
+      })
+
+      // Act
+      await importArticles({ db })
+
+      // Assert
       expect(await listSavedArticles({ db })).toEqual([
-        { ...firstRow, lastFetchedAt: new Date(SECOND_FETCHED_AT) },
+        {
+          ...firstRow,
+          title: "変更後の記事 1",
+          searchTitle: "変更後の記事 1",
+          updatedAt: new Date(SECOND_FETCHED_AT),
+        },
       ])
     })
 
@@ -831,7 +845,6 @@ describe("importArticles", () => {
           ...firstRow,
           author: "alice",
           updatedAt: new Date(SECOND_FETCHED_AT),
-          lastFetchedAt: new Date(SECOND_FETCHED_AT),
         },
       ])
     })
@@ -857,7 +870,6 @@ describe("importArticles", () => {
           ...firstRow,
           publishedAt: new Date("2026-12-01T00:00:00.000Z"),
           updatedAt: new Date(SECOND_FETCHED_AT),
-          lastFetchedAt: new Date(SECOND_FETCHED_AT),
         },
       ])
     })
