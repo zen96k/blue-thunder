@@ -46,6 +46,19 @@ describe("共通のレイアウト", () => {
       )
       expect(page.url()).toBe(url("/"))
     })
+
+    it("画面の下端までスクロールすると、ヘッダーを表示しない", async () => {
+      // Arrange
+      await insertArticles({ db, seeds: buildDatedSeeds({ count: 20 }) })
+      page = await openPage({ path: "/" })
+
+      // Act
+      await page.getByRole("contentinfo").scrollIntoViewIfNeeded()
+
+      // Assert
+      const box = await page.getByRole("banner").boundingBox()
+      expect(box!.y + box!.height).toBeLessThanOrEqual(0)
+    })
   })
 
   describe("フッター", () => {

@@ -3,11 +3,13 @@ import { parseArticlePage } from "../../../../server/articles/parse-article-page
 
 const buildQiitaHtml = ({ pageData }: { pageData: unknown }) =>
   `<html><script type="application/json">{"other":1}</script>
-<script type="application/json" data-js-react-on-rails-store="AppStoreWithReactOnRails">${JSON.stringify(pageData)}</script></html>`
+<script type="application/json" data-js-react-on-rails-store="AppStoreWithReactOnRails">${JSON.stringify(pageData)}</script>
+<script>window.other = 2</script></html>`
 
 const buildZennHtml = ({ pageProps }: { pageProps: unknown }) =>
   `<html><script>window.other = 1</script>
-<script id="__NEXT_DATA__" type="application/json">${JSON.stringify({ props: { pageProps } })}</script></html>`
+<script id="__NEXT_DATA__" type="application/json">${JSON.stringify({ props: { pageProps } })}</script>
+<script>window.other = 2</script></html>`
 
 const EMPTY_PAGE = { title: null, author: null, publishedAt: null }
 

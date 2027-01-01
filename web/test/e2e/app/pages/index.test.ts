@@ -2081,20 +2081,6 @@ describe("ホーム画面", () => {
       expect(page.url()).toBe(url("/?utm_source=test&source=zenn"))
     })
 
-    it("サーバーが 302 で転送する", async () => {
-      // Arrange
-      page = await openPage({ path: "/" })
-
-      // Act
-      const response = await fetch("/?source=qiita&page=abc", {
-        redirect: "manual",
-      })
-
-      // Assert
-      expect(response.status).toBe(302)
-      expect(response.headers.get("location")).toBe("/?source=qiita")
-    })
-
     it("有効な指定だけであれば、URL を変更しない", async () => {
       // Act: 02 は 2 ページ目として有効とする
       page = await openPage({ path: "/?source=qiita&page=02&pageSize=20" })

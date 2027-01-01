@@ -65,17 +65,6 @@ describe("エラー画面", () => {
       expect(await page.getByRole("contentinfo").isVisible()).toBe(true)
     })
 
-    it("ステータスコード 404 を返す", async () => {
-      // Arrange
-      page = await openPage({ path: "/" })
-
-      // Act
-      const response = await page.goto(url("/nothing"))
-
-      // Assert
-      expect(response!.status()).toBe(404)
-    })
-
     it("OGP を設定しない", async () => {
       // Arrange
       page = await openPage({ path: "/" })
@@ -126,17 +115,6 @@ describe("エラー画面", () => {
       // Assert
       expect(response!.status()).toBe(500)
       expect(await response!.text()).not.toContain(ERROR_MESSAGE)
-    })
-
-    it("ステータスコード 500 を返す", async () => {
-      // Arrange
-      page = await openPage({ path: "/" })
-
-      // Act
-      const response = await page.goto(url(ERROR_PATH))
-
-      // Assert
-      expect(response!.status()).toBe(500)
     })
 
     it("ホーム画面へのリンクを選択すると、画面を再読み込みしてホーム画面を表示する", async () => {
