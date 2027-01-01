@@ -4,15 +4,15 @@ import {
   buildDatedSeeds,
   buildTitles,
   insertArticles,
-} from "../support/articles-db.ts"
+} from "../../support/articles-db.ts"
 import {
   listTitles,
   openPage,
   waitForCurrentPage,
   type ColorScheme,
   type Page,
-} from "../support/page.ts"
-import { setupApp } from "../support/setup-app.ts"
+} from "../../support/page.ts"
+import { setupApp } from "../../support/setup-app.ts"
 
 type ThemeLabel = "システム" | "ライト" | "ダーク"
 
@@ -45,6 +45,19 @@ describe("共通のレイアウト", () => {
         buildTitles({ from: 1, to: 20 }),
       )
       expect(page.url()).toBe(url("/"))
+    })
+
+    it("画面の下端までスクロールすると、ヘッダーを表示しない", async () => {
+      // Arrange
+      await insertArticles({ db, seeds: buildDatedSeeds({ count: 20 }) })
+      page = await openPage({ path: "/" })
+
+      // Act
+      await page.getByRole("contentinfo").scrollIntoViewIfNeeded()
+
+      // Assert
+      const box = await page.getByRole("banner").boundingBox()
+      expect(box!.y + box!.height).toBeLessThanOrEqual(0)
     })
   })
 

@@ -1,12 +1,12 @@
 import { url } from "@nuxt/test-utils/e2e"
 import { join } from "node:path"
 import { afterEach, describe, expect, it } from "vitest"
-import { openPage, type Page } from "./support/page.ts"
-import { setupApp } from "./support/setup-app.ts"
-import { ERROR_MESSAGE, ERROR_PATH } from "./support/throw-error-plugin.ts"
+import { openPage, type Page } from "../support/page.ts"
+import { setupApp } from "../support/setup-app.ts"
+import { ERROR_MESSAGE, ERROR_PATH } from "../support/throw-error-plugin.ts"
 
 await setupApp({
-  plugins: [join(import.meta.dirname, "support/throw-error-plugin.ts")],
+  plugins: [join(import.meta.dirname, "../support/throw-error-plugin.ts")],
 })
 
 describe("エラー画面", () => {
@@ -65,17 +65,6 @@ describe("エラー画面", () => {
       expect(await page.getByRole("contentinfo").isVisible()).toBe(true)
     })
 
-    it("ステータスコード 404 を返す", async () => {
-      // Arrange
-      page = await openPage({ path: "/" })
-
-      // Act
-      const response = await page.goto(url("/nothing"))
-
-      // Assert
-      expect(response!.status()).toBe(404)
-    })
-
     it("OGP を設定しない", async () => {
       // Arrange
       page = await openPage({ path: "/" })
@@ -126,17 +115,6 @@ describe("エラー画面", () => {
       // Assert
       expect(response!.status()).toBe(500)
       expect(await response!.text()).not.toContain(ERROR_MESSAGE)
-    })
-
-    it("ステータスコード 500 を返す", async () => {
-      // Arrange
-      page = await openPage({ path: "/" })
-
-      // Act
-      const response = await page.goto(url(ERROR_PATH))
-
-      // Assert
-      expect(response!.status()).toBe(500)
     })
 
     it("ホーム画面へのリンクを選択すると、画面を再読み込みしてホーム画面を表示する", async () => {

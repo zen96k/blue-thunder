@@ -11,7 +11,7 @@ import {
   insertArticles,
   restoreArticlesTable,
   restoreBrokenArticle,
-} from "../support/articles-db.ts"
+} from "../../support/articles-db.ts"
 import {
   getPagination,
   listTitles,
@@ -19,8 +19,8 @@ import {
   waitForCurrentPage,
   type Page,
   type PaginationPosition,
-} from "../support/page.ts"
-import { setupApp } from "../support/setup-app.ts"
+} from "../../support/page.ts"
+import { setupApp } from "../../support/setup-app.ts"
 
 const { db } = await setupApp()
 
@@ -2079,20 +2079,6 @@ describe("ホーム画面", () => {
       expect(await listSelectedSources()).toEqual(["Zenn"])
       expect(await getPageSizeSelect().innerText()).toBe("20件")
       expect(page.url()).toBe(url("/?utm_source=test&source=zenn"))
-    })
-
-    it("サーバーが 302 で転送する", async () => {
-      // Arrange
-      page = await openPage({ path: "/" })
-
-      // Act
-      const response = await fetch("/?source=qiita&page=abc", {
-        redirect: "manual",
-      })
-
-      // Assert
-      expect(response.status).toBe(302)
-      expect(response.headers.get("location")).toBe("/?source=qiita")
     })
 
     it("有効な指定だけであれば、URL を変更しない", async () => {

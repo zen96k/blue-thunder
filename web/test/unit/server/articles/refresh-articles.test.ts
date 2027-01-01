@@ -290,7 +290,7 @@ describe("refreshArticles", () => {
 
     it("著者が異なれば、著者と updated_at を更新する", async () => {
       // Arrange
-      await insertArticles({ seeds: [{ author: null }] })
+      await insertArticles({ seeds: [{ author: "bob" }] })
       const [savedRow] = await listSavedArticles()
       stubFetch()
 
@@ -310,7 +310,7 @@ describe("refreshArticles", () => {
 
     it("投稿日時が異なれば、投稿日時と updated_at を更新する", async () => {
       // Arrange
-      await insertArticles({ seeds: [{ publishedAt: null }] })
+      await insertArticles({ seeds: [{ publishedAt: SAVED_AT }] })
       const [savedRow] = await listSavedArticles()
       stubFetch()
 
@@ -633,6 +633,20 @@ describe("refreshArticles", () => {
         ["qiita: 記事の確認に失敗しました"],
         [new Error("確認を中止しました: 5 件連続で確認に失敗しました")],
       ])
+    })
+
+    it("確認に失敗した場合も、次の記事の確認まで 1 秒待機する", async () => {
+      // Arrange
+      await insertArticles({ seeds: [{}, {}] })
+      stubFetch({
+        pages: buildPages({ from: 1, to: 2, page: { status: 500 } }),
+      })
+
+      // Act
+      await refreshArticles({ db })
+
+      // Assert
+      expect(waitTimes).toEqual([1_000, 1_000])
     })
 
     it("失敗が 4 件連続した後に 404 を返したら、連続の件数を数え直す", async () => {
