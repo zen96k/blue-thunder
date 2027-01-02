@@ -1394,6 +1394,10 @@ describe("ホーム画面", () => {
       expect(right.y).toBeLessThan(left.y + left.height)
     }
 
+    const expectRightAligned = ({ box, list }: { box: Box; list: Box }) => {
+      expect(box.x + box.width).toBeCloseTo(list.x + list.width, 0)
+    }
+
     const expectSingleRow = async () => {
       const { heading, search, source, pageSize, totalCount, list } =
         await readBoxes()
@@ -1402,20 +1406,18 @@ describe("ホーム画面", () => {
       expectLeftOf({ left: source, right: pageSize })
       expectLeftOf({ left: pageSize, right: totalCount })
       expect(search.x).toBeCloseTo(list.x, 0)
-      expect(totalCount.x + totalCount.width).toBeCloseTo(
-        list.x + list.width,
-        0,
-      )
+      expectRightAligned({ box: totalCount, list })
     }
 
     const expectTwoRows = async () => {
-      const { heading, search, source, pageSize, list } = await readBoxes()
+      const { heading, search, source, pageSize, totalCount, list } =
+        await readBoxes()
       expectAbove({ upper: heading, lower: search })
       expect(search.x).toBeCloseTo(list.x, 0)
       expect(search.width).toBeCloseTo(list.width, 0)
       expectAbove({ upper: search, lower: source })
-      expect(source.x).toBeCloseTo(list.x, 0)
       expectLeftOf({ left: source, right: pageSize })
+      expectRightAligned({ box: totalCount, list })
     }
 
     beforeEach(async () => {
@@ -1446,7 +1448,7 @@ describe("ホーム画面", () => {
       expect(await readPageWidth()).toBe(640)
     })
 
-    it("幅 390px の画面では、検索を画面の幅で表示し、その下の行に取得先・表示件数・全体の件数を並べる", async () => {
+    it("幅 390px の画面では、検索を画面の幅で表示し、その下の行の右端に取得先・表示件数・全体の件数を並べる", async () => {
       // Arrange
       page = await openPage({ path: "/" })
 
@@ -1474,7 +1476,7 @@ describe("ホーム画面", () => {
       expect(await listTitles({ page })).toHaveLength(45)
     })
 
-    it("幅 320px の画面で全体の件数が 4 桁であれば、3 桁ごとにカンマで区切り、表示件数の次の行に折り返す", async () => {
+    it("幅 320px の画面で全体の件数が 4 桁であれば、3 桁ごとにカンマで区切り、表示件数の次の行の右端に折り返す", async () => {
       // Arrange
       await deleteArticles({ db })
       await insertArticles({ db, seeds: buildDatedSeeds({ count: 1234 }) })
@@ -1486,8 +1488,9 @@ describe("ホーム画面", () => {
       // Assert
       expect(await getTotalCount().innerText()).toBe("全1,234件")
       await expectTwoRows()
-      const { pageSize, totalCount } = await readBoxes()
+      const { pageSize, totalCount, list } = await readBoxes()
       expectAbove({ upper: pageSize, lower: totalCount })
+      expectRightAligned({ box: pageSize, list })
       expect(await readPageWidth()).toBe(320)
     })
   })
