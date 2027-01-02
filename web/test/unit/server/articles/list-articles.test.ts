@@ -1,3 +1,4 @@
+import { fc, test } from "@fast-check/vitest"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import { listArticles } from "../../../../server/articles/list-articles.ts"
 import { normalizeSearchText } from "../../../../server/articles/normalize-search-text.ts"
@@ -133,6 +134,57 @@ describe("listArticles", () => {
       expect(ids).toHaveLength(45)
       expect(new Set(ids).size).toBe(45)
     })
+
+    test.prop(
+      {
+        seeds: fc.array(
+          fc.record({
+            isLinkBroken: fc.boolean(),
+            // 投稿日時が同じ記事と投稿日時がない記事が多く含まれるよう、少数の値から選択する
+            publishedAt: fc.constantFrom(
+              "2026-12-01T00:00:00.000Z",
+              "2026-12-02T00:00:00.000Z",
+              "2026-12-03T00:00:00.000Z",
+              null,
+            ),
+          }),
+          // 既定の最大 10 件では 2 ページ目を確認できないため、件数を指定する
+          { minLength: 21, maxLength: 70, size: "max" },
+        ),
+      },
+      { numRuns: 30 },
+    )(
+      "全ページをつなげると、リンク切れを除く全ての記事が、投稿日時の新しい順、保存の新しい順に並ぶ",
+      async ({ seeds }) => {
+        // Arrange
+        await insertArticles({ seeds })
+
+        // Act
+        const pages = [
+          await listArticles({ db, page: "1" }),
+          await listArticles({ db, page: "2" }),
+          await listArticles({ db, page: "3" }),
+          await listArticles({ db, page: "4" }),
+        ]
+
+        // Assert: ISO 8601 の日時は、文字列の順と日時の順が一致する
+        const sortedTitles = seeds
+          .map((seed, index) => ({ ...seed, number: index + 1 }))
+          .filter(({ isLinkBroken }) => !isLinkBroken)
+          .toSorted(
+            (left, right) =>
+              (right.publishedAt ?? "").localeCompare(left.publishedAt ?? "") ||
+              right.number - left.number,
+          )
+          .map(({ number }) => `記事 ${number}`)
+        // 存在しないページ番号は 1 ページ目になるため、要求したページだけをつなげる
+        const titles = pages
+          .filter(({ page }, index) => page === index + 1)
+          .flatMap(({ articles }) => articles.map(({ title }) => title))
+        expect(titles).toEqual(sortedTitles)
+      },
+      30_000,
+    )
   })
 
   describe("並び順", () => {
@@ -288,6 +340,51 @@ describe("listArticles", () => {
       // Assert
       expect(result.page).toBe(1)
     })
+  })
+
+  describe("不正な指定", () => {
+    const queryValue = fc.oneof(
+      fc.string(),
+      fc.integer({ min: -3, max: 30 }).map(String),
+      fc.array(fc.string()),
+      fc.constant(undefined),
+    )
+
+    test.prop(
+      {
+        keyword: queryValue,
+        source: queryValue,
+        page: queryValue,
+        pageSize: queryValue,
+      },
+      { numRuns: 30 },
+    )(
+      "どのような値を指定しても、例外とせず、存在するページと選択肢にある件数を返す",
+      async ({ keyword, source, page, pageSize }) => {
+        // Arrange
+        await insertArticles({ seeds: buildDatedSeeds({ count: 21 }) })
+
+        // Act
+        const result = await listArticles({
+          db,
+          keyword,
+          source,
+          page,
+          pageSize,
+        })
+
+        // Assert
+        expect([20, 50, 100]).toContain(result.pageSize)
+        expect(result.total).toBeLessThanOrEqual(21)
+        const pageCount = Math.max(1, Math.ceil(result.total / result.pageSize))
+        const pageNumbers = Array.from(
+          { length: pageCount },
+          (_, index) => index + 1,
+        )
+        expect(pageNumbers).toContain(result.page)
+      },
+      30_000,
+    )
   })
 
   describe("件数の扱い", () => {
