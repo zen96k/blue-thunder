@@ -209,37 +209,16 @@
     if (status.value !== "success" || !data.value) {
       return
     }
-    const { keyword, source, page, pageSize, ...otherQuery } = route.query
-    const validQuery = {
-      // 値のない指定（?keyword や ?source）は null になる。
-      // 応答の「検索なし」「絞り込みなし」の null と一致させないよう、文字列に限定する
-      keyword:
-        typeof keyword === "string" && keyword === data.value.keyword
-          ? keyword
-          : undefined,
-      source:
-        typeof source === "string" && source === data.value.source
-          ? source
-          : undefined,
-      // 02 のような表記は API でも有効なため、整数に変換して比較する
-      page:
-        typeof page === "string" &&
-        PAGE_NUMBER_PATTERN.test(page) &&
-        Number(page) === data.value.page
-          ? page
-          : undefined,
-      pageSize: pageSize === String(data.value.pageSize) ? pageSize : undefined,
-    }
-    if (
-      keyword === validQuery.keyword &&
-      source === validQuery.source &&
-      page === validQuery.page &&
-      pageSize === validQuery.pageSize
-    ) {
+    const appliedQuery = buildAppliedQuery({
+      query: route.query,
+      appliedValues: data.value,
+    })
+    // 指定は除かれるだけで追加されないため、数が同じであれば、除かれた指定はない
+    if (Object.keys(appliedQuery).length === Object.keys(route.query).length) {
       return
     }
     await navigateTo(
-      { query: { ...otherQuery, ...validQuery }, hash: route.hash },
+      { query: appliedQuery, hash: route.hash },
       { replace: true },
     )
   }
