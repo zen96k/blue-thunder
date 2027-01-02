@@ -138,6 +138,84 @@ describe("parseArticlePage", () => {
     expect(page).toEqual(EMPTY_PAGE)
   })
 
+  it("Qiita のページの一部の項目が不正でも、他の項目は取得する", () => {
+    // Arrange
+    const html = buildQiitaHtml({
+      pageData: {
+        article: {
+          article: {
+            title: 1,
+            publishedAt: "2026-12-01T00:00:00.000Z",
+            author: null,
+          },
+        },
+      },
+    })
+
+    // Act
+    const page = parseArticlePage({ sourceSlug: "qiita", html })
+
+    // Assert
+    expect(page).toEqual({
+      title: null,
+      author: null,
+      publishedAt: new Date("2026-12-01T00:00:00.000Z"),
+    })
+  })
+
+  it("Zenn のページに著者の情報がなくても、他の項目は取得する", () => {
+    // Arrange
+    const html = buildZennHtml({
+      pageProps: {
+        article: { title: "記事 2", publishedAt: "2026-12-02T00:00:00.000Z" },
+      },
+    })
+
+    // Act
+    const page = parseArticlePage({ sourceSlug: "zenn", html })
+
+    // Assert
+    expect(page).toEqual({
+      title: "記事 2",
+      author: null,
+      publishedAt: new Date("2026-12-02T00:00:00.000Z"),
+    })
+  })
+
+  it("Zenn のページの記事の情報が不正でも、著者は取得する", () => {
+    // Arrange
+    const html = buildZennHtml({
+      pageProps: { article: "不正な値", user: { name: "ボブ" } },
+    })
+
+    // Act
+    const page = parseArticlePage({ sourceSlug: "zenn", html })
+
+    // Assert
+    expect(page).toEqual({ title: null, author: "ボブ", publishedAt: null })
+  })
+
+  it("Zenn のページの記事の情報が null であれば、本の情報を取得する", () => {
+    // Arrange
+    const html = buildZennHtml({
+      pageProps: {
+        article: null,
+        book: { title: "本 1", publishedAt: "2026-12-03T00:00:00.000Z" },
+        user: { name: "ボブ" },
+      },
+    })
+
+    // Act
+    const page = parseArticlePage({ sourceSlug: "zenn", html })
+
+    // Assert
+    expect(page).toEqual({
+      title: "本 1",
+      author: "ボブ",
+      publishedAt: new Date("2026-12-03T00:00:00.000Z"),
+    })
+  })
+
   it("Qiita のページに埋め込まれたデータの構造が異なれば、全ての項目を null とする", () => {
     // Arrange
     const html = buildQiitaHtml({ pageData: {} })
