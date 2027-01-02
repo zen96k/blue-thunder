@@ -1,46 +1,14 @@
 // 返答と外部に出力する文章に、話し言葉や和語の動詞（漢語の熟語に置換する決め事のもの）が残っていたら阻止する
 // 対象：
 //   Stop       … ユーザーへの返答（last_assistant_message）
-//   PreToolUse … Codex の検証に提出する返答（【返答ここから】〜【返答ここまで】）、git commit のメッセージ、GitHub の Issue・PR への書き込み（GitHub の MCP のタイトル・本文・コメント）
+//   PreToolUse … Codex の検証に提出する返答（【返答ここから】〜【返答ここまで】）、git commit のメッセージ、GitHub の Issue・PR への書き込み（GitHub の MCP のタイトル・本文・コメント）、ファイルの編集（Edit・Write で追加するコードのコメントとドキュメントの文）
 // 検証の後に返答を修正すると Codex の検証を再実行することになるため、Codex に提出する時点でも検査する
 // 画面の文言などの引用は「」『』で囲めば対象外（コード・URL・> の引用行も除外する）
+const { execFileSync } = require('child_process')
 const fs = require('fs')
-
-const HAN = '\\p{Script=Han}'
-// 和語の動詞の活用語尾（下一段：〜える・〜せる・〜げる など）
-const ICHIDAN = '(?:る|た|て|ず|な|ま|よ|れ|ら|、)'
-// 和語の動詞の活用語尾（五段のさ行：〜す）
-const GODAN_SU = '[さしすせそ]'
-
-// [検出する形, 置換の案]
-const RULES = [
-  // 話し言葉
-  [/けど/u, '「が」「ただし」'],
-  [/(?:^|[。！？\n])\s*なので/mu, '「そのため」'],
-  [/って(?:いう|言う|こと|何)|ってる/u, '「という」「とは」'],
-  [/ちゃんと/u, '「正しく」「適切に」'],
-  [/(?:ちゃ|じゃ)(?:う|った|って)/u, '「〜てしまう」'],
-  [/じゃ(?:ない|なく|あ)/u, '「ではない」'],
-  [/かな(?:[。？?]|$)/mu, '断定するか「〜か」'],
-  [/やっぱ/u, '「やはり」'],
-  [/とりあえず|取り敢えず/u, '「まず」「暫定的に」'],
-  [/確かめ/u, '「確認」'],
-  // 和語の動詞 → 漢語の熟語
-  [new RegExp(`(?<!${HAN})調べ${ICHIDAN}`, 'u'), '「調査」'],
-  [new RegExp(`(?<!${HAN})直${GODAN_SU}`, 'u'), '「修正」'],
-  [new RegExp(`(?<!${HAN})見せ${ICHIDAN}`, 'u'), '「提示」'],
-  [new RegExp(`(?<!${HAN})変え${ICHIDAN}`, 'u'), '「変更」'],
-  [new RegExp(`(?<!${HAN})足${GODAN_SU}`, 'u'), '「追加」'],
-  // 「取り消し」は画面・業務の用語のため除外する
-  [new RegExp(`(?<![${HAN}り])消${GODAN_SU}`, 'u'), '「削除」'],
-  // 「呼び出し」は技術用語のため除外する
-  [new RegExp(`(?<!${HAN}|呼び)出${GODAN_SU}`, 'u'), '「表示」「作成」「提出」'],
-  [new RegExp(`(?:そろ|揃)え${ICHIDAN}`, 'u'), '「統一」'],
-  [new RegExp(`(?<!${HAN})決め${ICHIDAN}`, 'u'), '「決定」'],
-  // 「申し上げ」「差し上げ」は敬語のため除外する
-  [new RegExp(`(?<![${HAN}し])上げ${ICHIDAN}`, 'u'), '「アップロード」「掲載」'],
-  [/使い回/u, '「再利用」'],
-]
+const path = require('path')
+const { extractProse } = require('./extract-prose')
+const { RULES } = require('./written-style-rules')
 
 // 検査の対象から除外する部分（引用・コード・URL・HTML のタグ）
 const EXCLUDED = [
@@ -57,7 +25,7 @@ const EXCLUDED = [
 // GitHub の MCP で、文章として書き込む項目の名前（ID・ブランチ名などは検査しない）
 const TEXT_KEYS = new Set(['title', 'body'])
 // Issue・PR・コメントを書き込むツールのみを検査する。
-// 読み取りを除外した全部を対象にすると、create_or_update_file・push_files のファイルの中身（コード）まで検査してしまうため
+// 読み取り以外の全ツールを対象にすると、create_or_update_file・push_files のファイルの中身（コード）まで検査してしまうため
 const GITHUB_WRITE_TOOL = /^mcp__github__(issue_write|create_pull_request|update_pull_request|add_issue_comment|update_issue_comment|add_reply_to_pull_request_comment|add_comment_to_pending_review|pull_request_review_write)$/
 
 const REPLY_START = '【返答ここから】'
@@ -66,8 +34,9 @@ const CODEX_TASK = /codex-companion\.mjs task/
 // cd … && git commit のように、他のコマンドの後に連結したものも対象にする
 const GIT_COMMIT = /(?:^|&&|;|\|\||\n)\s*git( -C \S+)? commit\b/
 
+// 除外した部分の前後の行が連結されないよう、改行は維持する
 function mask(text) {
-  return EXCLUDED.reduce((t, re) => t.replace(re, ' '), text)
+  return EXCLUDED.reduce((t, re) => t.replace(re, part => ` ${part.replace(/[^\n]/g, '')}`), text)
 }
 
 // 違反を「行の抜粋 → 置換の案」の形で返す
@@ -97,6 +66,44 @@ function collectText(value, key, out) {
   return out
 }
 
+// git の管理外のファイル（メモリ・作業用の一時ファイルなど）と、リポジトリの外のファイルは検査しない
+const isIgnoredFile = (filePath) => {
+  const root = path.resolve(__dirname, '../..')
+  if (path.relative(root, filePath).startsWith('..')) return true
+  try {
+    execFileSync('git', ['check-ignore', '-q', filePath], { cwd: root, stdio: 'ignore' })
+    return true
+  } catch (error) {
+    // 終了コード 1 は、管理外ではないことを示す
+    if (error.status === 1) return false
+    throw error
+  }
+}
+
+// Edit・Write の適用後の内容（適用できない編集なら null）
+const editedContent = ({ before, toolName, toolInput }) => {
+  if (toolName === 'Write') return toolInput.content ?? ''
+  const { old_string: oldString = '', new_string: newString = '', replace_all: replaceAll } = toolInput
+  if (!before.includes(oldString)) return null
+  return replaceAll ? before.replaceAll(oldString, () => newString) : before.replace(oldString, () => newString)
+}
+
+// ファイルに追加する文章。
+// 編集の断片だけではコメントの途中かを判定できないため、適用前と適用後の全文から抽出して比較する。
+// 既存の文は、編集と無関係な理由で阻止しないよう除外する
+const addedProse = ({ toolName, toolInput }) => {
+  const filePath = toolInput.file_path
+  if (!filePath || isIgnoredFile(filePath)) return null
+  const before = fs.existsSync(filePath) ? fs.readFileSync(filePath, 'utf8') : ''
+  const after = editedContent({ before, toolName, toolInput })
+  if (after === null) return null
+  const proseAfter = extractProse({ filePath, text: after })
+  if (proseAfter === null) return null
+  // 複数行のコードブロックや引用を除外するため、行に分割する前に mask を適用する
+  const existingLines = new Set(mask(extractProse({ filePath, text: before })).split('\n'))
+  return mask(proseAfter).split('\n').filter(line => !existingLines.has(line)).join('\n')
+}
+
 // PreToolUse で検査する文章（対象外のツールなら null）
 function toolText(input) {
   const name = input.tool_name || ''
@@ -111,6 +118,7 @@ function toolText(input) {
     if (GIT_COMMIT.test(command)) return command.replace(/^Co-Authored-By:.*$/gm, '')
     return null
   }
+  if (name === 'Edit' || name === 'Write') return addedProse({ toolName: name, toolInput })
   if (GITHUB_WRITE_TOOL.test(name)) return collectText(toolInput, '', []).join('\n') || null
   return null
 }
