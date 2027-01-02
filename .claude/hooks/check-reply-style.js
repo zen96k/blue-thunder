@@ -6,10 +6,9 @@
 //   EOF
 // 文体の確認のみであり、Codex の検証や「Codex相互検証未実施」の表記の決め事には影響しない
 const fs = require('fs')
-const { findViolations } = require('./require-written-style')
+const { findViolations } = require('./lib/written-style')
 
-const draft = fs.readFileSync(0, 'utf8')
-const violations = findViolations(draft)
+const violations = findViolations({ text: fs.readFileSync(0, 'utf8') })
 if (violations.length === 0) {
   process.stdout.write('文語表現の検査：指摘なし\n')
 } else {

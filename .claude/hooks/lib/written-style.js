@@ -1,4 +1,4 @@
-// 文体の検査（require-written-style.js）で検出する語の一覧
+// 文体の検査で検出する語の一覧と、検出の処理
 // 書き言葉でも中立的に使用する和語（外す・分ける・入れる・残す・作る・見る など）は、誤検出で作業が止まるため含めない
 
 const HAN = '\\p{Script=Han}'
@@ -323,4 +323,35 @@ const RULES = [
   [/おかし[いくな]/mu, '「不正」「異常」「不自然」'],
 ]
 
-module.exports = { RULES }
+// 検査の対象から除外する部分（引用・コード・URL・HTML のタグ）
+const EXCLUDED = [
+  /```[\s\S]*?```/g,
+  /`[^`\n]*`/g,
+  /「[^」]*」/g,
+  /『[^』]*』/g,
+  /\]\([^)]*\)/g,
+  /https?:\/\/\S+/g,
+  /<[^>\n]+>/g,
+  /^\s*>.*$/gm,
+]
+
+// 除外した部分の前後の行が連結されないよう、改行は維持する
+const mask = ({ text }) => EXCLUDED.reduce((masked, pattern) => masked.replace(pattern, part => ` ${part.replace(/[^\n]/g, '')}`), text)
+
+// 違反を「行の抜粋 → 置換の案」の形で返す
+const findViolations = ({ text }) => {
+  const lines = mask({ text }).split('\n')
+  const found = []
+  for (const [re, suggestion] of RULES) {
+    for (const line of lines) {
+      const m = line.match(re)
+      if (!m) continue
+      const start = Math.max(0, m.index - 12)
+      found.push(`・「${m[0]}」（…${line.slice(start, m.index + m[0].length + 12).trim()}…）→ ${suggestion}`)
+      break
+    }
+  }
+  return found
+}
+
+module.exports = { mask, findViolations }
