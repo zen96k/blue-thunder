@@ -1,4 +1,4 @@
-import { refreshArticles } from "../server/articles/refresh-articles.ts"
+import { refreshArticles } from "../server/articles/application/refresh-articles.ts"
 import { createDb } from "../server/database/client.ts"
 
 // GitHub Actions から定期実行する。

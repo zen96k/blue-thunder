@@ -78,6 +78,10 @@ OAuth で認証します。開発コンテナ内で Claude Code を開き、`.mc
 - Turso は、承認画面で対象をグループに限定し、読み取り専用にすることを推奨します（本番の DB を変更できるため）。
 - ブラウザがエラーで戻れない場合は、Claude Code に表示される URL の入力欄に、ブラウザのアドレス欄の URL を全て貼り付けます。
 
+## 用語
+
+コードやドキュメントで使用する用語は、[用語の一覧](docs/glossary.md)を参照してください。
+
 ## よく使用するコマンド
 
 `web/` で実行します。
@@ -164,6 +168,6 @@ GitHub Actions（`.github/workflows/refresh-articles.yml`）で、毎日 3:43 �
 記事の検索には、全角と半角などの表記の違いを統一した検索用のタイトル（`articles` の `search_title`）を使用します。記事の取得時に保存されますが、次の場合は、保存済みの記事にも保存するため、GitHub Actions（`.github/workflows/fill-search-titles.yml`）を手動（Actions の画面・GitHub CLI・API）で実行してください。手動で実行する場合は main ブランチを選択してください（他のブランチを選択するとジョブはスキップされます）。
 
 - `search_title` の列を追加するマイグレーションを適用した後（実行するまで、保存済みの記事は検索結果に表示されません）
-- 表記の違いを統一する規則（`server/articles/normalize-search-text.ts`）を変更した後
+- 表記の違いを統一する規則（`server/articles/domain/search-text.ts`）を変更した後
 
 リポジトリの Secrets に、上の 2 つの環境変数を登録してください。

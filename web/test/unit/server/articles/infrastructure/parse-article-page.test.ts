@@ -1,6 +1,6 @@
 import { fc, test } from "@fast-check/vitest"
 import { describe, expect, it } from "vitest"
-import { parseArticlePage } from "../../../../server/articles/parse-article-page.ts"
+import { parseArticlePage } from "../../../../../server/articles/infrastructure/parse-article-page.ts"
 
 const buildQiitaHtml = ({ pageData }: { pageData: unknown }) =>
   `<html><script type="application/json">{"other":1}</script>

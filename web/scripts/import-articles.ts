@@ -1,4 +1,4 @@
-import { importArticles } from "../server/articles/import-articles.ts"
+import { importArticles } from "../server/articles/application/import-articles.ts"
 import { createDb } from "../server/database/client.ts"
 
 // GitHub Actions から定期実行する。

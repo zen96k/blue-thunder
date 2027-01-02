@@ -19,6 +19,7 @@
     "@libsql/client": "0.18.0",
     "@nuxt/ui": "4.13.3",
     "@rowanmanning/feed-parser": "2.1.5",
+    "better-result": "3.0.1",
     "drizzle-orm": "0.45.4",
     "nuxt": "4.7.1",
     "tailwindcss": "4.3.5",

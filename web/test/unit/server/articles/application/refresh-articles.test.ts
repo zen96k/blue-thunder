@@ -1,11 +1,11 @@
 import { fc, test } from "@fast-check/vitest"
 import { eq, sql } from "drizzle-orm"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { refreshArticles } from "../../../../server/articles/refresh-articles.ts"
-import type { Db } from "../../../../server/database/client.ts"
-import { articles } from "../../../../server/database/schema/articles.ts"
-import { sources } from "../../../../server/database/schema/sources.ts"
-import { createMigratedDb } from "../../../support/create-migrated-db.ts"
+import { refreshArticles } from "../../../../../server/articles/application/refresh-articles.ts"
+import type { Db } from "../../../../../server/database/client.ts"
+import { articles } from "../../../../../server/database/schema/articles.ts"
+import { sources } from "../../../../../server/database/schema/sources.ts"
+import { createMigratedDb } from "../../../../support/create-migrated-db.ts"
 
 const SAVED_AT = new Date("2026-12-20T00:00:00.000Z")
 const CHECKED_AT = new Date("2027-01-01T00:00:00.000Z")
@@ -20,6 +20,8 @@ type PageStub = {
   body?: string
   location?: string
   error?: Error
+  // ステータスコードを受信した後の、本文の受信の失敗
+  bodyError?: Error
 }
 
 let db: Db
@@ -87,8 +89,13 @@ const stubFetch = ({
     if (page.error) {
       throw page.error
     }
+    const { bodyError } = page
+    const failingBody =
+      bodyError &&
+      new ReadableStream({ start: (controller) => controller.error(bodyError) })
     return new Response(
-      page.body ??
+      failingBody ??
+        page.body ??
         (input.hostname === "qiita.com" ? buildQiitaBody() : ZENN_BODY),
       {
         status: page.status ?? 200,
@@ -617,6 +624,48 @@ describe("refreshArticles", () => {
       })
     })
 
+    it("「/」で始まらない転送先は、直前の転送先の URL を基準に解決する", async () => {
+      // Arrange
+      await insertArticles({ seeds: [{}] })
+      const requestedUrls = stubFetch({
+        pages: {
+          [buildUrl({ number: 1 })]: { status: 302, location: "/r/a/1" },
+          "https://qiita.com/r/a/1": { status: 302, location: "2" },
+        },
+      })
+
+      // Act
+      await refreshArticles({ db })
+
+      // Assert
+      expect(requestedUrls).toEqual([
+        buildUrl({ number: 1 }),
+        "https://qiita.com/r/a/1",
+        "https://qiita.com/r/a/2",
+      ])
+    })
+
+    it("転送先の URL の形式が正しくなければ、取得先と異なるサイトとして確認の失敗とする", async () => {
+      // Arrange
+      await insertArticles({ seeds: [{}] })
+      const requestedUrls = stubFetch({
+        pages: {
+          [buildUrl({ number: 1 })]: { status: 302, location: "https://[" },
+        },
+      })
+
+      // Act
+      await refreshArticles({ db })
+
+      // Assert
+      expect(requestedUrls).toHaveLength(1)
+      expect(vi.mocked(console.warn).mock.calls).toEqual([
+        [
+          "qiita: 確認に失敗しました（取得先と異なるサイトの URL です）: https://qiita.com/alice/items/1",
+        ],
+      ])
+    })
+
     it("転送が 5 回を超えたら、確認の失敗とする", async () => {
       // Arrange
       await insertArticles({ seeds: [{}] })
@@ -636,7 +685,7 @@ describe("refreshArticles", () => {
       expect(requestedUrls).toHaveLength(6)
       expect(vi.mocked(console.warn).mock.calls).toEqual([
         [
-          "qiita: 確認に失敗しました（Error: 転送が 5 回を超えました）: https://qiita.com/alice/items/1",
+          "qiita: 確認に失敗しました（転送が 5 回を超えました）: https://qiita.com/alice/items/1",
         ],
       ])
     })
@@ -663,7 +712,9 @@ describe("refreshArticles", () => {
 
       // Assert
       expect(vi.mocked(console.warn).mock.calls).toEqual([
-        [expect.stringContaining("転送が 5 回を超えました")],
+        [
+          "qiita: 確認に失敗しました（転送が 5 回を超えました）: https://qiita.com/alice/items/1",
+        ],
       ])
     })
 
@@ -687,6 +738,11 @@ describe("refreshArticles", () => {
       expect(requestedUrls).toEqual(
         [1, 2].map((number) => buildUrl({ number })),
       )
+      expect(vi.mocked(console.warn).mock.calls).toEqual([
+        [
+          "qiita: 確認に失敗しました（取得先と異なるサイトの URL です）: https://qiita.com/alice/items/1",
+        ],
+      ])
       expect((await listSavedArticles())[0]).toEqual({
         ...savedRow,
         checkedAt: CHECKED_AT,
@@ -743,6 +799,30 @@ describe("refreshArticles", () => {
       expect(vi.mocked(console.warn).mock.calls).toEqual([
         [
           "qiita: 確認に失敗しました（TypeError: fetch failed）: https://qiita.com/alice/items/1",
+        ],
+      ])
+    })
+
+    it("404 を返しても、本文の受信に失敗したら、リンク切れと判定せずに確認の失敗とする", async () => {
+      // Arrange
+      await insertArticles({ seeds: [{}] })
+      stubFetch({
+        pages: {
+          [buildUrl({ number: 1 })]: {
+            status: 404,
+            bodyError: new TypeError("terminated"),
+          },
+        },
+      })
+
+      // Act
+      await refreshArticles({ db })
+
+      // Assert
+      expect((await listSavedArticles())[0]!.isLinkBroken).toBe(false)
+      expect(vi.mocked(console.warn).mock.calls).toEqual([
+        [
+          "qiita: 確認に失敗しました（TypeError: terminated）: https://qiita.com/alice/items/1",
         ],
       ])
     })

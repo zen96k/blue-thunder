@@ -1,6 +1,6 @@
 import { fc, test } from "@fast-check/vitest"
 import { describe, expect, it } from "vitest"
-import { normalizeSearchText } from "../../../../server/articles/normalize-search-text.ts"
+import { normalizeSearchText } from "../../../../../server/articles/domain/search-text.ts"
 
 const buildCharacters = ({ first, last }: { first: string; last: string }) =>
   Array.from(

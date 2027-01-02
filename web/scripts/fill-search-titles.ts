@@ -1,4 +1,4 @@
-import { fillSearchTitles } from "../server/articles/fill-search-titles.ts"
+import { fillSearchTitles } from "../server/articles/application/fill-search-titles.ts"
 import { createDb } from "../server/database/client.ts"
 
 // GitHub Actions から手動で実行する。
