@@ -1,7 +1,7 @@
 import { sql } from "drizzle-orm"
-import type { Db } from "../database/client.ts"
-import { articles } from "../database/schema/articles.ts"
-import { normalizeSearchText } from "./normalize-search-text.ts"
+import type { Db } from "../../database/client.ts"
+import { articles } from "../../database/schema/articles.ts"
+import { normalizeSearchText } from "../domain/search-text.ts"
 
 /**
  * 保存済みの全ての記事の検索用のタイトルを計算し、保存済みの値と異なる記事だけを更新する。

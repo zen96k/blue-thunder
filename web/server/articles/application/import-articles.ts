@@ -1,9 +1,9 @@
 import { parseFeed } from "@rowanmanning/feed-parser"
 import { sql } from "drizzle-orm"
-import type { Db } from "../database/client.ts"
-import { articles } from "../database/schema/articles.ts"
-import { sources } from "../database/schema/sources.ts"
-import { normalizeSearchText } from "./normalize-search-text.ts"
+import type { Db } from "../../database/client.ts"
+import { articles } from "../../database/schema/articles.ts"
+import { sources } from "../../database/schema/sources.ts"
+import { normalizeSearchText } from "../domain/search-text.ts"
 
 type Source = typeof sources.$inferSelect
 type ArticleInsert = typeof articles.$inferInsert

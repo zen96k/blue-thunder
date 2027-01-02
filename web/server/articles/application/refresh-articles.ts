@@ -1,9 +1,12 @@
 import { asc, eq, sql } from "drizzle-orm"
-import type { Db } from "../database/client.ts"
-import { articles } from "../database/schema/articles.ts"
-import { sources } from "../database/schema/sources.ts"
-import { normalizeSearchText } from "./normalize-search-text.ts"
-import { parseArticlePage, type ArticlePage } from "./parse-article-page.ts"
+import type { Db } from "../../database/client.ts"
+import { articles } from "../../database/schema/articles.ts"
+import { sources } from "../../database/schema/sources.ts"
+import { normalizeSearchText } from "../domain/search-text.ts"
+import {
+  parseArticlePage,
+  type ArticlePage,
+} from "../infrastructure/parse-article-page.ts"
 
 type Source = typeof sources.$inferSelect
 type Article = typeof articles.$inferSelect

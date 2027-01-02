@@ -1,4 +1,4 @@
-import { listArticles } from "../articles/list-articles.ts"
+import { listArticles } from "../articles/application/list-articles.ts"
 
 /**
  * クエリの keyword をタイトルに含み、source で指定した取得先の記事のうち、page で指定したページの一覧を返す。

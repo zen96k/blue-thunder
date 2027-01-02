@@ -1,11 +1,11 @@
 import { fc, test } from "@fast-check/vitest"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
-import { listArticles } from "../../../../server/articles/list-articles.ts"
-import { normalizeSearchText } from "../../../../server/articles/normalize-search-text.ts"
-import type { Db } from "../../../../server/database/client.ts"
-import { articles } from "../../../../server/database/schema/articles.ts"
-import { sources } from "../../../../server/database/schema/sources.ts"
-import { createMigratedDb } from "../../../support/create-migrated-db.ts"
+import { listArticles } from "../../../../../server/articles/application/list-articles.ts"
+import { normalizeSearchText } from "../../../../../server/articles/domain/search-text.ts"
+import type { Db } from "../../../../../server/database/client.ts"
+import { articles } from "../../../../../server/database/schema/articles.ts"
+import { sources } from "../../../../../server/database/schema/sources.ts"
+import { createMigratedDb } from "../../../../support/create-migrated-db.ts"
 
 let db: Db
 

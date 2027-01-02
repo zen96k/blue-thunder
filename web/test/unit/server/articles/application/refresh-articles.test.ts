@@ -1,11 +1,11 @@
 import { fc, test } from "@fast-check/vitest"
 import { eq, sql } from "drizzle-orm"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { refreshArticles } from "../../../../server/articles/refresh-articles.ts"
-import type { Db } from "../../../../server/database/client.ts"
-import { articles } from "../../../../server/database/schema/articles.ts"
-import { sources } from "../../../../server/database/schema/sources.ts"
-import { createMigratedDb } from "../../../support/create-migrated-db.ts"
+import { refreshArticles } from "../../../../../server/articles/application/refresh-articles.ts"
+import type { Db } from "../../../../../server/database/client.ts"
+import { articles } from "../../../../../server/database/schema/articles.ts"
+import { sources } from "../../../../../server/database/schema/sources.ts"
+import { createMigratedDb } from "../../../../support/create-migrated-db.ts"
 
 const SAVED_AT = new Date("2026-12-20T00:00:00.000Z")
 const CHECKED_AT = new Date("2027-01-01T00:00:00.000Z")

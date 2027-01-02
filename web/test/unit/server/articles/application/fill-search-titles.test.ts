@@ -1,10 +1,10 @@
 import { sql } from "drizzle-orm"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { fillSearchTitles } from "../../../../server/articles/fill-search-titles.ts"
-import type { Db } from "../../../../server/database/client.ts"
-import { articles } from "../../../../server/database/schema/articles.ts"
-import { sources } from "../../../../server/database/schema/sources.ts"
-import { createMigratedDb } from "../../../support/create-migrated-db.ts"
+import { fillSearchTitles } from "../../../../../server/articles/application/fill-search-titles.ts"
+import type { Db } from "../../../../../server/database/client.ts"
+import { articles } from "../../../../../server/database/schema/articles.ts"
+import { sources } from "../../../../../server/database/schema/sources.ts"
+import { createMigratedDb } from "../../../../support/create-migrated-db.ts"
 
 const FETCHED_AT = new Date("2026-12-20T00:00:00.000Z")
 const FILLED_AT = new Date("2026-12-21T00:00:00.000Z")

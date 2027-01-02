@@ -1,11 +1,11 @@
 import { and, asc, desc, eq, sql } from "drizzle-orm"
-import { KEYWORD_MAX_LENGTH } from "../../shared/utils/keyword-max-length.ts"
-import { PAGE_NUMBER_PATTERN } from "../../shared/utils/page-number-pattern.ts"
-import { PAGE_SIZES } from "../../shared/utils/page-sizes.ts"
-import type { Db } from "../database/client.ts"
-import { articles } from "../database/schema/articles.ts"
-import { sources } from "../database/schema/sources.ts"
-import { normalizeSearchText } from "./normalize-search-text.ts"
+import { KEYWORD_MAX_LENGTH } from "../../../shared/utils/keyword-max-length.ts"
+import { PAGE_NUMBER_PATTERN } from "../../../shared/utils/page-number-pattern.ts"
+import { PAGE_SIZES } from "../../../shared/utils/page-sizes.ts"
+import type { Db } from "../../database/client.ts"
+import { articles } from "../../database/schema/articles.ts"
+import { sources } from "../../database/schema/sources.ts"
+import { normalizeSearchText } from "../domain/search-text.ts"
 
 const DEFAULT_PAGE_SIZE = 20
 
