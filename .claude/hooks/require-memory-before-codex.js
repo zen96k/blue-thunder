@@ -4,12 +4,15 @@
 //   ・Stop フック（require-codex-verify.js）が検証と認める形（ヒアドキュメント・`)" 2>&1` で終わる・後ろに別のコマンドがない）でないと阻止する
 //   ・--model に値がない、依頼文に「要修正」や返答の印がないと阻止する
 //   ・返答の印の外の依頼文に、確認の範囲を返答に限定する語（SCOPE_PHRASES）がないと阻止する
+//   ・変更の一覧（【変更ここから】）があり、現在のファイルの内容と一致しないと阻止する
 //   ・同じターンの前回の Codex が「指摘件数: N」（1以上）で終了していたら、2回目の確認のさせ方の語（FOLLOW_UP_PHRASES）がないと阻止する
 // メモリに「読み直す」と記載するだけでは読み飛ばし、呼び出し方を誤って検証が数えられずにループしたことがあるため。
 // limit 付きで frontmatter のみを読み込んで本文の決め事を読まず、2回目以降も全文を再確認させて検証が収束しなかったこともある。
 // 語の有無を検査するのみのため、決め事どおりの記述を強制する程度で、言い回しを工夫すれば通過する
 const fs = require('fs')
 const path = require('path')
+const { CHANGES_START, listedLines, staleLines } = require('./changed-files')
+const { TEXT_START, readResultText } = require('./require-codex-verify')
 
 // 検証の決め事のメモリのファイル名。
 // transcript と同じプロジェクトのフォルダの memory/ にあるもののみを数える（別のプロジェクトの同名のファイルと混同しないため）
@@ -33,6 +36,8 @@ const MUST_FIX_RULE = '要修正'
 const MODEL_OPTION = / --model [\w.-]+/
 // メモリの「確認の範囲を『下の返答（報告）の文だけ。書いていないことは対象外』と限る」に準拠する
 const SCOPE_PHRASES = ['返答の文だけ', '書いていないことは対象外']
+// 作業の途中の成果物（変更したファイル・文面）を検証させる依頼文では、範囲に成果物を含める
+const ARTIFACT_SCOPE_PHRASES = ['変更と文面', '書いていないことは対象外']
 // メモリの「2回目からは…前回の要修正の指摘・直し方…『指摘が解消したか』と『変えた箇所に新しい誤りがないか』だけを見させる」に準拠する
 const FOLLOW_UP_PHRASES = ['前回の要修正', '指摘が解消したか', '変えた箇所に新しい誤りがないか']
 // Codex の出力の終わり。
@@ -74,12 +79,6 @@ function isHumanPrompt(entry) {
   const content = entry.message?.content
   if (typeof content === 'string') return true
   return Array.isArray(content) && content.some(item => item.type === 'text') && !content.some(item => item.type === 'tool_result')
-}
-
-function resultText(item) {
-  if (typeof item.content === 'string') return item.content
-  if (Array.isArray(item.content)) return item.content.map(part => part.text || '').join('\n')
-  return ''
 }
 
 // Codex の出力から、要修正の件数（「指摘件数: N」）を読み取る。
@@ -164,7 +163,7 @@ function lastCodexHadMustFix(transcriptPath, currentToolUseId) {
       if (item.name !== 'Bash' || !isCodexTask(item.input?.command || '')) continue
       const result = results.get(item.id)
       if (!result || result.is_error) return false
-      return (mustFixCount(resultText(result)) || 0) > 0
+      return (mustFixCount(readResultText({ result, transcriptPath })) || 0) > 0
     }
     return null
   }, false)
@@ -182,6 +181,9 @@ function instructionOf(command) {
 function missingPhrases(text, phrases) {
   return phrases.filter(phrase => !text.includes(phrase))
 }
+
+// 作業の途中の成果物を検証させる依頼文か（返答を含まなくてもよい）
+const hasArtifacts = (command) => command.split('\n').some(line => [CHANGES_START, TEXT_START].includes(line.trim()))
 
 // 呼び出し方の決め事から逸脱している点を列挙する
 function formProblems(command) {
@@ -201,7 +203,7 @@ function formProblems(command) {
   const start = rest.findIndex(line => line.trim() === REPLY_START)
   const end = rest.findLastIndex(line => line.trim() === REPLY_END)
   const marked = start !== -1 && end > start
-  if (!marked) problems.push(`依頼文に「${REPLY_START}」「${REPLY_END}」の印が、それぞれ単独の行でこの順にありません（送る返答をそのまま挟む）`)
+  if (!marked && !hasArtifacts(command)) problems.push(`依頼文に「${REPLY_START}」「${REPLY_END}」の印が、それぞれ単独の行でこの順にありません（送る返答をそのまま挟む）`)
   const instruction = marked ? [...rest.slice(0, start), ...rest.slice(end + 1)].join('\n') : rest.join('\n')
   if (!instruction.includes(MUST_FIX_RULE)) problems.push(`返答の外の依頼文に「${MUST_FIX_RULE}」がありません（指摘を「${MUST_FIX_RULE}」と「提案」に分けさせ、件数は${MUST_FIX_RULE}だけにする）`)
   return problems
@@ -228,9 +230,13 @@ function main(input) {
     reasons.push(`Codex の呼び方が決め事から外れています：${problems.join('／')}。このままだと Stop フックが検証と数えません。`)
   }
   const instruction = instructionOf(command)
-  const missingScope = missingPhrases(instruction, SCOPE_PHRASES)
+  const missingScope = missingPhrases(instruction, hasArtifacts(command) ? ARTIFACT_SCOPE_PHRASES : SCOPE_PHRASES)
   if (missingScope.length > 0) {
-    reasons.push(`返答の印の外の依頼文に「${missingScope.join('」「')}」がありません。確認の範囲を「下の返答の文だけ。書いていないことは対象外」と限ってください（範囲を限らないと、返答に無いことまで指摘されて収束しない）。`)
+    reasons.push(`返答の印の外の依頼文に「${missingScope.join('」「')}」がありません。確認の範囲を「下の返答の文だけ。書いていないことは対象外」（変更や文面があれば「下の変更と文面、返答だけ。書いていないことは対象外」）と限ってください（範囲を限らないと、返答に無いことまで指摘されて収束しない）。`)
+  }
+  const stale = staleLines(listedLines(command))
+  if (stale.length > 0) {
+    reasons.push(`変更の一覧が、現在のファイルの内容と一致しません。\`node .claude/hooks/changed-files.js\` で再作成してください：\n${stale.join('\n')}`)
   }
   if (lastCodexHadMustFix(input.transcript_path, input.tool_use_id)) {
     const missingFollowUp = missingPhrases(instruction, FOLLOW_UP_PHRASES)
