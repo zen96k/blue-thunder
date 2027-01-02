@@ -7,9 +7,10 @@
 // 例外：直前のユーザー発言に「検証不要」があるとき（require-codex-verify.js と同じ）
 const fs = require('fs')
 const path = require('path')
-const { ROOT, CHANGES_START, CHANGES_END, MERGE_TARGET, git, stagedLines, branchLines } = require('./changed-files')
-const { isGitCommit } = require('./git-commit-command')
-const { TEXT_START, TEXT_END, normalize, readApprovals } = require('./require-codex-verify')
+const { readApprovals } = require('./lib/approvals')
+const { CHANGES_START, CHANGES_END, MERGE_TARGET, stagedLines, branchLines } = require('./lib/change-list')
+const { TEXT_START, TEXT_END } = require('./lib/codex-call')
+const { ROOT, git, isGitCommit } = require('./lib/git')
 
 const TEXT_KEYS = new Set(['title', 'body', 'commit_title', 'commit_message', 'message', 'content'])
 const GITHUB_WRITE_TOOL = /^mcp__github__(issue_write|create_pull_request|update_pull_request|add_issue_comment|update_issue_comment|add_reply_to_pull_request_comment|add_comment_to_pending_review|pull_request_review_write|create_or_update_file|push_files)$/
@@ -57,7 +58,7 @@ const withoutSignature = (text) => text.replace(/^(?:Co-Authored-By:|🤖 Genera
 const writeTarget = ({ toolName, toolInput, cwd = ROOT }) => {
   if (toolName === 'Bash') {
     const command = (toolInput.command || '').trim()
-    if (!isGitCommit(command)) return null
+    if (!isGitCommit({ command })) return null
     const message = commitMessage(command)
     if (message === null) return { problem: 'コミットは単独のコマンドとし、次の形か `git commit -m \'メッセージ\'` で実行してください（内容を照合できないため）。\ngit commit -F - <<\'EOF\'\nメッセージ\nEOF' }
     if (!isInsideRepository({ command, cwd })) return { problem: 'このリポジトリの外でのコミットは、検証した内容と照合できません。ユーザーに実行を依頼してください。' }
@@ -86,7 +87,7 @@ const mergeLines = (head) => {
 const findUnverified = ({ target, approvals }) => {
   const isMergeApproved = Boolean(target.mergeLine) && approvals.lines.has(target.mergeLine)
   const lines = isMergeApproved ? [] : (target.lines ?? [target.mergeLine]).filter(line => !approvals.lines.has(line))
-  const texts = target.texts.map(withoutSignature).filter(text => normalize(text) && !approvals.isTextApproved(text))
+  const texts = target.texts.map(withoutSignature).filter(text => text.trim() && !approvals.isTextApproved(text))
   return { lines, texts }
 }
 
@@ -101,7 +102,7 @@ const main = (input) => {
   if (!target) return
   if (!target.problem && target.texts.length === 0 && target.lines?.length === 0) return
   if (!input.transcript_path) throw new Error('入力に transcript_path がありません')
-  const approvals = readApprovals(input.transcript_path)
+  const approvals = readApprovals({ transcriptPath: input.transcript_path })
   if (approvals.skipRequested) return
   if (target.problem) return deny(target.problem)
   const { lines, texts } = findUnverified({ target, approvals })
@@ -113,13 +114,9 @@ const main = (input) => {
   ].filter(Boolean).join('\n'))
 }
 
-module.exports = { writeTarget, findUnverified }
-
-if (require.main === module) {
-  // 判定できないときに通過させると、未検証のまま公開されるため阻止する
-  try {
-    main(JSON.parse(fs.readFileSync(0, 'utf8')))
-  } catch (error) {
-    deny(`書き込み前の検証のフックが判定できませんでした（${error.code || error.message}）。.claude/hooks/require-verified-write.js を確認してください。`)
-  }
+// 判定できないときに通過させると、未検証のまま公開されるため阻止する
+try {
+  main(JSON.parse(fs.readFileSync(0, 'utf8')))
+} catch (error) {
+  deny(`書き込み前の検証のフックが判定できませんでした（${error.code || error.message}）。.claude/hooks/require-verified-write.js を確認してください。`)
 }
