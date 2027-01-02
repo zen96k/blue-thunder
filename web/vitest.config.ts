@@ -2,9 +2,9 @@ import { defineConfig } from "vitest/config"
 
 export default defineConfig({
   test: {
-    // e2e テストで実行されるコード（ビルドしたアプリ）は計測に反映されないため、単体テストの対象であるサーバー側に限定する
+    // e2e テストで実行されるコード（ビルドしたアプリ）は計測に反映されないため、単体テストの対象であるサーバー側と app/utils/ に限定する
     coverage: {
-      include: ["server/**/*.ts", "scripts/**/*.ts"],
+      include: ["app/utils/**/*.ts", "server/**/*.ts", "scripts/**/*.ts"],
       exclude: [
         // Nuxt の機能に依存し、e2e テストで確認する
         "server/api/**",
