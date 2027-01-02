@@ -7,6 +7,9 @@ set -euxo pipefail
 SCRIPT_DIRNAME=$(cd "$(dirname "${0}")" && pwd)
 PROJECT_DIRNAME=$(cd "${SCRIPT_DIRNAME}/../.." && pwd)
 
+# バインドマウントの元のファイルが存在しないとコンテナを作成できないため、事前に作成する
+touch "${HOME}/.zsh_history"
+
 # バインドマウントの元のフォルダが存在しないとコンテナを作成できないため、事前に作成する
 mkdir -p "${PROJECT_DIRNAME}/.devcontainer/.vscode-server/extensions"
 
