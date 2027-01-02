@@ -1,4 +1,5 @@
 import { fc, test } from "@fast-check/vitest"
+import { eq } from "drizzle-orm"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import { listArticles } from "../../../../../server/articles/application/list-articles.ts"
 import { normalizeSearchText } from "../../../../../server/articles/domain/search-text.ts"
@@ -608,13 +609,23 @@ describe("listArticles", () => {
     })
 
     it("絞り込んでも、全ての取得先を登録順に返す", async () => {
+      // Arrange: 登録順と slug の名前順が異なる状態にする
+      await db
+        .update(sources)
+        .set({ slug: "z-first" })
+        .where(eq(sources.slug, "qiita"))
+      await db
+        .update(sources)
+        .set({ slug: "a-second" })
+        .where(eq(sources.slug, "zenn"))
+
       // Act
-      const result = await listArticles({ db, source: "zenn", page: "1" })
+      const result = await listArticles({ db, source: "a-second", page: "1" })
 
       // Assert
       expect(result.sources).toEqual([
-        { slug: "qiita", name: "Qiita" },
-        { slug: "zenn", name: "Zenn" },
+        { slug: "z-first", name: "Qiita" },
+        { slug: "a-second", name: "Zenn" },
       ])
     })
 

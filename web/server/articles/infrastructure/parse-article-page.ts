@@ -1,12 +1,5 @@
-/**
- * 記事のページから取得した値。
- * 取得できない項目と空の項目は null とする。
- */
-export type ArticlePage = {
-  title: string | null
-  author: string | null
-  publishedAt: Date | null
-}
+import { parseArticleTitle } from "../domain/article-title.ts"
+import type { FetchedDetails } from "../domain/article.ts"
 
 // ページの形式は予告なく変更される可能性があるため、全ての階層を省略可能とし、値の型は使用時に検査する
 type QiitaPageData = {
@@ -56,6 +49,10 @@ const parseEmbeddedJson = ({
 const parseText = ({ text }: { text: unknown }) =>
   typeof text === "string" ? text.trim() || null : null
 
+/** 記事のタイトルを返す。文字列でない値と、空の文字列は null とする。 */
+const parseTitle = ({ text }: { text: unknown }) =>
+  parseArticleTitle({ text: typeof text === "string" ? text : null })
+
 /** 日時の文字列を Date に変換する。日時として正しくない値は null とする。 */
 const parseDate = ({ text }: { text: unknown }) => {
   // null や数値を渡すと 1970 年などの日時に変換されるため、文字列に限定する
@@ -64,14 +61,14 @@ const parseDate = ({ text }: { text: unknown }) => {
 }
 
 /** Qiita の記事のページから値を取得する。 */
-const parseQiitaPage = ({ html }: { html: string }): ArticlePage => {
+const parseQiitaPage = ({ html }: { html: string }): FetchedDetails => {
   const pageData = parseEmbeddedJson({
     html,
     pattern: QIITA_DATA_PATTERN,
   }) as QiitaPageData
   const article = pageData?.article?.article
   return {
-    title: parseText({ text: article?.title }),
+    title: parseTitle({ text: article?.title }),
     // フィードの著者はユーザー ID のため、表示名ではなくユーザー ID を使用する
     author: parseText({ text: article?.author?.urlName }),
     // JSON-LD の datePublished は、フィードの投稿日時と一致しない場合があるため使用しない
@@ -80,7 +77,7 @@ const parseQiitaPage = ({ html }: { html: string }): ArticlePage => {
 }
 
 /** Zenn の記事または本のページから値を取得する。 */
-const parseZennPage = ({ html }: { html: string }): ArticlePage => {
+const parseZennPage = ({ html }: { html: string }): FetchedDetails => {
   const pageData = parseEmbeddedJson({
     html,
     pattern: ZENN_DATA_PATTERN,
@@ -88,7 +85,7 @@ const parseZennPage = ({ html }: { html: string }): ArticlePage => {
   const pageProps = pageData?.props?.pageProps
   const content = pageProps?.article ?? pageProps?.book
   return {
-    title: parseText({ text: content?.title }),
+    title: parseTitle({ text: content?.title }),
     author: parseText({ text: pageProps?.user?.name }),
     publishedAt: parseDate({ text: content?.publishedAt }),
   }
