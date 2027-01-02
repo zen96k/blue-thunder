@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest"
 import {
   buildSearchWords,
   resolvePage,
-} from "../../../../../server/articles/application/resolve-list-query.ts"
+} from "../../../../../server/articles/application/list-params.ts"
 
 describe("buildSearchWords", () => {
   it("全角と半角の空白で区切り、表記の違いを統一した語にする", () => {
