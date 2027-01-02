@@ -110,7 +110,7 @@ OAuth で認証します。開発コンテナ内で Claude Code を開き、`.mc
 
 ## PR の検査
 
-main への PR を作成または更新すると、GitHub Actions（`.github/workflows/check-code.yml`）が、単体テスト・e2e テスト・単体テストの網羅率・ESLint・型チェックを実行します。
+PR を作成または更新すると、GitHub Actions（`.github/workflows/check-code.yml`）が、単体テスト・e2e テスト・単体テストの網羅率・ESLint・型チェックを実行します。
 
 - 検査に成功していない PR は、main にマージできません。
 - 同じ PR に続けて push した場合、古いコミットの検査は中止されます。

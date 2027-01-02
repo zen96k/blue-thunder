@@ -2,8 +2,8 @@ name: check-code
 
 on:
   # 検査の成功を main へのマージの条件とするため、paths で対象を限定しない（起動しない場合、検査が待機中のままとなりマージできない）
+  # 分割した PR（1 つ前の PR のブランチに向けた PR）も検査するため、branches で対象を限定しない
   pull_request:
-    branches: [main]
   # デプロイ前（deploy-production）も同一の手順で検査するため、呼び出しに対応する
   workflow_call:
 
