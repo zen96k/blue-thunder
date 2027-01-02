@@ -3,13 +3,13 @@ import {
   countListedArticles,
   listArticlePage,
   listSourceOptions,
-} from "../infrastructure/article-list.ts"
+} from "../infrastructure/article-list-queries.ts"
 import {
   buildSearchWords,
   resolveKeyword,
   resolvePage,
   resolvePageSize,
-} from "./resolve-list-query.ts"
+} from "./list-params.ts"
 
 /**
  * リンク切れの記事を除き、記事を投稿日時の新しい順（投稿日時のない記事は末尾）に 1 ページ分返す。
