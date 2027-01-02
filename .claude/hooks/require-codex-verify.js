@@ -20,6 +20,8 @@ const NON_RESEARCH_TOOL = /^(TodoWrite|AskUserQuestion|EnterPlanMode|ScheduleWak
 // ブランチ名に使用できる文字。
 // シェルの構文を挿入できず、オプションと混同しないよう - で始まらないもののみ
 const SAFE_BRANCH = '[^\\s;&|\\x60$<>()\'"\\\\-][^\\s;&|\\x60$<>()\'"\\\\]*'
+// 二重引用符で囲んだブランチ名も、囲まない場合と同じ文字に限って許容する
+const BRANCH_ARGUMENT = `(?:${SAFE_BRANCH}|"${SAFE_BRANCH}")`
 
 // 阻止するときに検証した文を添付する区間の外枠の印。
 // 返答の区間の印（REPLY_START・REPLY_END）と同一にすると、このメッセージを依頼文に貼り付けたときに外枠を返答の区間と混同するため、別の語にする
@@ -50,13 +52,13 @@ const SKIP_NOTE_LINE = new RegExp(`^${SKIP_NOTE}: ?\\S`, 'm')
 const GIT_PREFIX = `^git( -C ${SAFE_PATH})? `
 const GIT_OPERATION_ONE_LINE = new RegExp(`${GIT_PREFIX}(${[
   `add( --)?( ${SAFE_PATH})+`,
-  `push( -u)? origin ${SAFE_BRANCH}`,
-  `branch -[dD]( ${SAFE_BRANCH})+`,
-  `branch -m ${SAFE_BRANCH}( ${SAFE_BRANCH})?`,
-  `(checkout|switch)( -q)? ${SAFE_BRANCH}`,
-  `(checkout -b|switch -c) ${SAFE_BRANCH}( ${SAFE_BRANCH})?`,
-  `fetch( -q)?( --prune)?( origin( ${SAFE_BRANCH})*)?`,
-  `pull( --ff-only)?( origin ${SAFE_BRANCH})?`,
+  `push( -u)? origin ${BRANCH_ARGUMENT}`,
+  `branch -[dD]( ${BRANCH_ARGUMENT})+`,
+  `branch -m ${BRANCH_ARGUMENT}( ${BRANCH_ARGUMENT})?`,
+  `(checkout|switch)( -q)? ${BRANCH_ARGUMENT}`,
+  `(checkout -b|switch -c) ${BRANCH_ARGUMENT}( ${BRANCH_ARGUMENT})?`,
+  `fetch( -q)?( --prune)?( origin( ${BRANCH_ARGUMENT})*)?`,
+  `pull( --ff-only)?( origin ${BRANCH_ARGUMENT})?`,
   `stash( push)?( -u)?( -m '[^'\\n]*')?( --( ${SAFE_PATH})+)?`,
   'stash (pop|apply|drop)( stash@\\{\\d+\\})?',
 ].join('|')})\\s*$`)
