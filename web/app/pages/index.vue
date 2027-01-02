@@ -46,7 +46,7 @@
             </UFieldGroup>
           </form>
           <!-- 幅 320px などの狭い画面で横方向のスクロールが発生しないよう、収まらない場合は全体の件数を折り返す -->
-          <div class="flex flex-wrap gap-2">
+          <div class="ms-auto flex flex-wrap justify-end gap-2">
             <UFieldGroup
               aria-label="取得先"
               role="group"
