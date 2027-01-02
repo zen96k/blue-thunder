@@ -1,12 +1,14 @@
 // 返答と外部に出力する文章に、話し言葉や和語の動詞（漢語の熟語に置換する決め事のもの）が残っていたら阻止する
 // 対象：
 //   Stop       … ユーザーへの返答（last_assistant_message）
-//   PreToolUse … Codex の検証に提出する返答（【返答ここから】〜【返答ここまで】）、git commit のメッセージ、GitHub の Issue・PR への書き込み（GitHub の MCP のタイトル・本文・コメント）、ファイルの編集（Edit・Write で追加するコードのコメントとドキュメントの文）
+//   PreToolUse … Codex の検証に提出する返答（【返答ここから】〜【返答ここまで】）、git commit のメッセージとステージ済みの変更（Bash で編集したファイルも検査するため）、GitHub の Issue・PR への書き込み（GitHub の MCP のタイトル・本文・コメント）、ファイルの編集（Edit・Write で追加するコードのコメントとドキュメントの文）
 // 検証の後に返答を修正すると Codex の検証を再実行することになるため、Codex に提出する時点でも検査する
 // 画面の文言などの引用は「」『』で囲めば対象外（コード・URL・> の引用行も除外する）
 const { execFileSync } = require('child_process')
 const fs = require('fs')
 const path = require('path')
+const { git } = require('./changed-files')
+const { isGitCommit } = require('./git-commit-command')
 const { extractProse } = require('./extract-prose')
 const { RULES } = require('./written-style-rules')
 
@@ -31,8 +33,6 @@ const GITHUB_WRITE_TOOL = /^mcp__github__(issue_write|create_pull_request|update
 const REPLY_START = '【返答ここから】'
 const REPLY_END = '【返答ここまで】'
 const CODEX_TASK = /codex-companion\.mjs task/
-// cd … && git commit のように、他のコマンドの後に連結したものも対象にする
-const GIT_COMMIT = /(?:^|&&|;|\|\||\n)\s*git( -C \S+)? commit\b/
 
 // 除外した部分の前後の行が連結されないよう、改行は維持する
 function mask(text) {
@@ -91,17 +91,36 @@ const editedContent = ({ before, toolName, toolInput }) => {
 // ファイルに追加する文章。
 // 編集の断片だけではコメントの途中かを判定できないため、適用前と適用後の全文から抽出して比較する。
 // 既存の文は、編集と無関係な理由で阻止しないよう除外する
-const addedProse = ({ toolName, toolInput }) => {
+const addedProse = ({ filePath, before, after }) => {
+  const proseAfter = extractProse({ filePath, text: after })
+  if (proseAfter === null) return null
+  // 複数行のコードブロックや引用を除外するため、行に分割する前に mask を適用する
+  // 既存の行と同じ文を別の箇所に追加したときも検査するため、行は出現した回数ずつ対応付ける
+  const existingCounts = new Map()
+  mask(extractProse({ filePath, text: before })).split('\n').forEach(line => existingCounts.set(line, (existingCounts.get(line) ?? 0) + 1))
+  return mask(proseAfter).split('\n').filter((line) => {
+    const count = existingCounts.get(line) ?? 0
+    if (count > 0) existingCounts.set(line, count - 1)
+    return count === 0
+  }).join('\n')
+}
+
+const editedProse = ({ toolName, toolInput }) => {
   const filePath = toolInput.file_path
   if (!filePath || isIgnoredFile(filePath)) return null
   const before = fs.existsSync(filePath) ? fs.readFileSync(filePath, 'utf8') : ''
   const after = editedContent({ before, toolName, toolInput })
-  if (after === null) return null
-  const proseAfter = extractProse({ filePath, text: after })
-  if (proseAfter === null) return null
-  // 複数行のコードブロックや引用を除外するため、行に分割する前に mask を適用する
-  const existingLines = new Set(mask(extractProse({ filePath, text: before })).split('\n'))
-  return mask(proseAfter).split('\n').filter(line => !existingLines.has(line)).join('\n')
+  return after === null ? null : addedProse({ filePath, before, after })
+}
+
+// ステージ済みの変更で追加する文章
+const stagedProse = () => {
+  const files = git(['diff', '--cached', '--name-only', '--no-renames', '--diff-filter=AM', '-z']).split('\0').filter(Boolean)
+  const added = new Set(git(['diff', '--cached', '--name-only', '--no-renames', '--diff-filter=A', '-z']).split('\0'))
+  return files.map((filePath) => {
+    if (extractProse({ filePath, text: '' }) === null) return null
+    return addedProse({ filePath, before: added.has(filePath) ? '' : git(['show', `HEAD:${filePath}`]), after: git(['show', `:${filePath}`]) })
+  }).filter(Boolean).join('\n')
 }
 
 // PreToolUse で検査する文章（対象外のツールなら null）
@@ -115,10 +134,10 @@ function toolText(input) {
       const end = command.indexOf(REPLY_END)
       return start !== -1 && end > start ? command.slice(start + REPLY_START.length, end) : null
     }
-    if (GIT_COMMIT.test(command)) return command.replace(/^Co-Authored-By:.*$/gm, '')
+    if (isGitCommit(command)) return `${command.replace(/^Co-Authored-By:.*$/gm, '')}\n${stagedProse()}`
     return null
   }
-  if (name === 'Edit' || name === 'Write') return addedProse({ toolName: name, toolInput })
+  if (name === 'Edit' || name === 'Write') return editedProse({ toolName: name, toolInput })
   if (GITHUB_WRITE_TOOL.test(name)) return collectText(toolInput, '', []).join('\n') || null
   return null
 }

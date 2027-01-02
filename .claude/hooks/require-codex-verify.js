@@ -2,9 +2,11 @@
 // 判定：最後のユーザー発言より後に調査に使用するツールの呼び出しがあり、最後の調査の結果が届いた後に Codex の検証を完了していないとき、最後の検証で Codex がまだ指摘している（Claude と Codex の意見が一致していない）とき、または送信しようとした返答が、最後の検証で依頼文に記載した返答と異なるとき（検証の後に追加した文は検証されていないため）
 // 何も調査せず検証もしていないときは、返答に SKIP_NOTE（未検証の印）があること
 // 命燃モード（Codex の Astra を使用した検証）では、並行して起動した Claude の検証役も、同じ返答を「指摘なし」と判定していること
+// 未コミットのファイルやメモリをこのターンで変更していれば、その内容も Codex が「指摘なし」と判定していること（コミットの前の判定は require-verified-write.js）
 // 例外：直前のユーザー発言（システムが挿入した部分を除く）に「検証不要」があるとき（ユーザーに通知する）
 const fs = require('fs')
 const path = require('path')
+const { CHANGES_START, CHANGES_END, changedLines, listedLines } = require('./changed-files')
 
 // 何も調査しないツール。
 // 調査するツールは増加していき列挙すると漏れるため、これ以外は全て調査に数える
@@ -34,6 +36,9 @@ const HARNESS_TRAILER_LINE = /^Shell cwd was reset to /
 // 検証の後に返答を変更していないか比較するため
 const REPLY_START = '【返答ここから】'
 const REPLY_END = '【返答ここまで】'
+// コミットメッセージや PR・Issue の文面を、そのまま記載する区間の印
+const TEXT_START = '【文面ここから】'
+const TEXT_END = '【文面ここまで】'
 // 阻止するときに検証した文を添付する区間の外枠の印。
 // 上の印と同一にすると、このメッセージを依頼文に貼り付けたときに外枠を返答の区間と混同するため、別の語にする
 const VERIFIED_REPLY_START = '〔検証した返答ここから〕'
@@ -341,6 +346,84 @@ function claudeVerifierStatus(agentId, entries) {
   return messages.some(({ finished }) => finished) ? 'failed' : 'pending'
 }
 
+// 印だけの行のあいだ（複数あれば全て）
+const blocksOf = ({ text, startMark, endMark }) => {
+  const blocks = []
+  let current = null
+  for (const line of text.split('\n')) {
+    if (line.trim() === startMark) current = []
+    else if (line.trim() === endMark && current) {
+      blocks.push(current.join('\n'))
+      current = null
+    } else if (current) current.push(line)
+  }
+  return blocks
+}
+
+// 行の途中までの一致（「承認しない」と「承認」など）を同じ文面とみなさないよう、行の区切りを維持する
+const normalizeLines = text => `\n${text.split('\n').map(line => line.trim()).filter(Boolean).join('\n')}\n`
+
+const scanLinesBackward = ({ filePath, onLine }) => {
+  const fd = fs.openSync(filePath, 'r')
+  try {
+    const size = fs.fstatSync(fd).size
+    let position = size
+    let carry = Buffer.alloc(0)
+    while (position > 0 && size - position < TRANSCRIPT_MAX_SCAN_BYTES) {
+      const length = Math.min(TRANSCRIPT_CHUNK_BYTES, position)
+      position -= length
+      const chunk = Buffer.alloc(length)
+      fs.readSync(fd, chunk, 0, length, position)
+      const data = Buffer.concat([chunk, carry])
+      let end = data.length
+      for (let i = data.lastIndexOf(0x0a); i >= 0; i = i === 0 ? -1 : data.lastIndexOf(0x0a, i - 1)) {
+        onLine(data.subarray(i + 1, end))
+        end = i
+      }
+      carry = data.subarray(0, end)
+    }
+    if (position === 0) onLine(carry)
+  } finally {
+    fs.closeSync(fd)
+  }
+}
+
+// このセッションで Codex が「指摘なし」と判定した変更と文面。
+// 前のターンで検証した下書きを、承認の後に投稿することがあるため、ターンで限定しない
+// 同じものを複数回検証していれば、最後の結論を採用する
+const readApprovals = (transcriptPath) => {
+  toolResultsDir = path.join(path.resolve(transcriptPath).replace(/\.jsonl$/, ''), 'tool-results')
+  const isLineApproved = new Map()
+  const texts = []
+  const resultsById = new Map()
+  let skipRequested = null
+  scanLinesBackward({
+    filePath: transcriptPath,
+    onLine: (line) => {
+      // 記録は数百 MB になるため、関係する行だけを解析する
+      if (line.length === 0 || (skipRequested !== null && !line.includes('codex-companion.mjs') && !line.includes('[codex]') && !line.includes('<persisted-output>'))) return
+      let entry
+      try { entry = JSON.parse(line.toString('utf8')) } catch { return }
+      if (!entry || entry.isSidechain) return
+      if (skipRequested === null && isHumanPrompt(entry)) skipRequested = requestedSkip(promptText(entry))
+      const content = Array.isArray(entry.message?.content) ? entry.message.content : []
+      for (const item of content) {
+        if (item.type === 'tool_result') resultsById.set(item.tool_use_id, item)
+        const codex = item.type === 'tool_use' ? codexCommand(item) : null
+        const conclusion = codex && instructionOf(codex.prompt).includes(MUST_FIX_RULE) ? codexVerification(item, resultsById) : null
+        if (!conclusion) continue
+        listedLines(codex.prompt).filter(listed => !isLineApproved.has(listed)).forEach(listed => isLineApproved.set(listed, conclusion.agreed))
+        blocksOf({ text: codex.prompt, startMark: TEXT_START, endMark: TEXT_END }).forEach(block => texts.push({ text: normalizeLines(block), agreed: conclusion.agreed }))
+      }
+    },
+  })
+  return {
+    skipRequested: skipRequested === true,
+    lines: new Set([...isLineApproved].filter(([, agreed]) => agreed).map(([listed]) => listed)),
+    isTextApproved: text => texts.find(approved => approved.text.includes(normalizeLines(text)))?.agreed === true,
+  }
+}
+
 // 依頼文のうち、印で挟んだ返答を除外した部分（検証の指示）。
 // 返答の中の語を指示と混同しないため
 function instructionOf(prompt) {
@@ -436,6 +519,14 @@ function isStyleCheck(item) {
 // そうした呼び出しの出力を返答に使用しても、返答は検証した文と比較するため、検証されていない文は通過しない
 function isResearch(item) {
   return !(NON_RESEARCH_TOOL.test(item.name) || codexCommand(item) || isGitOperation(item) || isStyleCheck(item))
+}
+
+// このターンで変更し、まだ検証していないファイル
+const unverifiedChanges = ({ transcriptPath, since }) => {
+  const lines = changedLines({ since, memoryDir: path.join(path.dirname(path.resolve(transcriptPath)), 'memory') })
+  if (lines.length === 0) return []
+  const approvals = readApprovals(transcriptPath)
+  return lines.filter(line => !approvals.lines.has(line))
 }
 
 function block(input, reason) {
@@ -580,7 +671,11 @@ function main(input) {
 
   if (lastGroup.agreed) {
     const check = compareReply(lastGroup.verifiedReply, reply)
-    if (check.ok) return
+    if (check.ok) {
+      const unverified = unverifiedChanges({ transcriptPath: input.transcript_path, since: Date.parse(entries[start]?.timestamp) || 0 })
+      if (unverified.length === 0) return
+      return block(input, `このターンで変更したファイルに、Codex が「指摘なし」と判定していない内容があります。次の行を依頼文の「${CHANGES_START}」と「${CHANGES_END}」のあいだに記載し、差分も確認させてください（返答も同じ依頼文に含めてください）。\n${unverified.join('\n')}`)
+    }
     // 検証した文の全文を添付する。
     // 添付しないと、会話の要約の後などに検証した文を取得するため記録を再読することになり、その読み取りが調査に数えられて再検証になるため
     return block(input, `送ろうとした返答が、最後に Codex で検証した返答と違います（検証した文にない文字が ${check.unverified} 字、最初に違う箇所：「${check.firstDiff}」）。検証のあとに足した文は検証されていません。足した文も入れて検証し直すか、検証した文に戻してください。提案を反映した程度の違い（${check.allowed} 字まで）は認めます。${HOW_TO_CALL}\n\n検証した文に戻すときは、次の「${VERIFIED_REPLY_START}」と「${VERIFIED_REPLY_END}」のあいだを、言い回しや箇条書きを変えずにそのまま送ってください（記録を読み直す必要はありません）。\n${VERIFIED_REPLY_START}\n${lastGroup.verifiedReply}\n${VERIFIED_REPLY_END}`)
@@ -589,15 +684,25 @@ function main(input) {
   return block(input, `最後の Codex の検証にまだ指摘があります（このターンの検証は ${rounds} 回）。指摘を自分で確認し、妥当なものは反映し、却下するものは理由を添えて、もう一度 Codex で検証してください。${HOW_TO_CALL}${unresolvedGuide}`)
 }
 
+// 別のファイルに保存された結果も含めて読み取る
+const readResultText = ({ result, transcriptPath }) => {
+  toolResultsDir = path.join(path.resolve(transcriptPath).replace(/\.jsonl$/, ''), 'tool-results')
+  return resultText(result)
+}
+
+module.exports = { TEXT_START, TEXT_END, normalize, readApprovals, readResultText }
+
 // 判定できなかったときに黙って通過させると、検証の強制が気付かれないまま解除されるため阻止する。
 // ただし続けて阻止すると、フック自体の不具合で返答を終了できなくなるため、2回目は通知のみにする
-let input = {}
-try {
-  input = readStdin()
-  main(input)
-} catch (error) {
-  const message = `Codex の検証のフックが判定できませんでした（${error.code || error.message}）。`
-  process.stdout.write(JSON.stringify(input.stop_hook_active
-    ? { systemMessage: `${message}検証の強制が働いていません。` }
-    : { decision: 'block', reason: `${message}返答に入れた事実や判断を Codex で検証してから終えてください。` }))
+if (require.main === module) {
+  let input = {}
+  try {
+    input = readStdin()
+    main(input)
+  } catch (error) {
+    const message = `Codex の検証のフックが判定できませんでした（${error.code || error.message}）。`
+    process.stdout.write(JSON.stringify(input.stop_hook_active
+      ? { systemMessage: `${message}検証の強制が働いていません。` }
+      : { decision: 'block', reason: `${message}返答に入れた事実や判断を Codex で検証してから終えてください。` }))
+  }
 }
