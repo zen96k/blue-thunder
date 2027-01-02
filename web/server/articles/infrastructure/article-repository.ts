@@ -1,4 +1,4 @@
-import { asc, eq, sql } from "drizzle-orm"
+import { asc, eq, inArray, sql } from "drizzle-orm"
 import type { Db } from "../../database/client.ts"
 import { articles } from "../../database/schema/articles.ts"
 import {
@@ -7,9 +7,12 @@ import {
   type Article,
   type ArticleId,
 } from "../domain/article.ts"
-import type { FeedArticle } from "../domain/feed-article.ts"
-import { normalizeSearchText, type SearchText } from "../domain/search-text.ts"
+import type { ArticleToSave } from "../domain/feed-article.ts"
+import type { SearchText } from "../domain/search-text.ts"
 import { parseSourceId, type SourceId } from "../domain/source.ts"
+
+/** トランザクションの中で使用する DB の接続。 */
+type Transaction = Parameters<Parameters<Db["transaction"]>[0]>[0]
 
 /** DB の行を記事に変換する。 */
 const buildArticle = ({
@@ -53,56 +56,50 @@ export const listArticleTitles = async ({ db }: { db: Db }) => {
   return rows.map((row) => ({ ...row, id: parseArticleId({ id: row.id }) }))
 }
 
-/**
- * フィードの記事を URL をキーに追加または更新する。
- * 既存の記事は、タイトル・著者・投稿日時のいずれかが異なる場合だけ更新する。
- */
-export const saveFeedArticles = async ({
-  db,
-  sourceId,
-  feedArticles,
-  fetchedAt,
+/** URL が一致する記事を返す。 */
+export const listArticlesByUrls = async ({
+  tx,
+  urls,
 }: {
-  db: Db
-  sourceId: SourceId
-  feedArticles: FeedArticle[]
-  fetchedAt: Date
+  tx: Transaction
+  urls: string[]
+}) => {
+  const rows = await tx
+    .select()
+    .from(articles)
+    .where(inArray(articles.url, urls))
+  return rows.map((row) => buildArticle({ row }))
+}
+
+/**
+ * 記事を URL をキーに追加または更新する。
+ * 既存の記事では、フィードから取得する値と更新日時だけを更新する。
+ */
+export const saveArticles = async ({
+  tx,
+  articlesToSave,
+}: {
+  tx: Transaction
+  articlesToSave: ArticleToSave[]
 }) => {
   // 空の配列では INSERT 文を作成できないため、DB を操作せずに終了する
-  if (feedArticles.length === 0) {
+  if (articlesToSave.length === 0) {
     return
   }
-
-  await db.transaction(async (tx) => {
-    // excluded.<列名> は SQL に直接記述するため、DB 側の snake_case の列名を使用する
-    await tx
-      .insert(articles)
-      .values(
-        feedArticles.map((article) => ({
-          ...article,
-          sourceId,
-          isLinkBroken: false,
-          searchTitle: normalizeSearchText({ text: article.title }),
-          createdAt: fetchedAt,
-          updatedAt: fetchedAt,
-          checkedAt: fetchedAt,
-        })),
-      )
-      .onConflictDoUpdate({
-        target: articles.url,
-        set: {
-          title: sql`excluded.title`,
-          searchTitle: sql`excluded.search_title`,
-          // フィードから著者や投稿日時が欠落しても、以前に取得した値を保持する
-          author: sql`coalesce(excluded.author, ${articles.author})`,
-          publishedAt: sql`coalesce(excluded.published_at, ${articles.publishedAt})`,
-          updatedAt: sql`excluded.updated_at`,
-        },
-        setWhere: sql`excluded.title is not ${articles.title}
-          or (excluded.author is not null and excluded.author is not ${articles.author})
-          or (excluded.published_at is not null and excluded.published_at is not ${articles.publishedAt})`,
-      })
-  })
+  // excluded.<列名> は SQL に直接記述するため、DB 側の snake_case の列名を使用する
+  await tx
+    .insert(articles)
+    .values(articlesToSave)
+    .onConflictDoUpdate({
+      target: articles.url,
+      set: {
+        title: sql`excluded.title`,
+        searchTitle: sql`excluded.search_title`,
+        author: sql`excluded.author`,
+        publishedAt: sql`excluded.published_at`,
+        updatedAt: sql`excluded.updated_at`,
+      },
+    })
 }
 
 /** 確認した記事を、1 つのトランザクションでまとめて更新する。 */

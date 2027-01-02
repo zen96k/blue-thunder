@@ -1,12 +1,17 @@
 import { Result } from "better-result"
 import type { Db } from "../../database/client.ts"
 import {
+  buildArticlesToSave,
   parseFeedItem,
   removeDuplicateArticles,
   type ExclusionError,
+  type FeedArticle,
 } from "../domain/feed-article.ts"
 import type { Source } from "../domain/source.ts"
-import { saveFeedArticles } from "../infrastructure/article-repository.ts"
+import {
+  listArticlesByUrls,
+  saveArticles,
+} from "../infrastructure/article-repository.ts"
 import { fetchFeed } from "../infrastructure/fetch-feed.ts"
 import { listSources } from "../infrastructure/source-repository.ts"
 
@@ -45,6 +50,36 @@ const logExclusions = ({
   )
 }
 
+/** フィードの記事のうち、新しい記事と値が変わった記事を保存する。 */
+const saveFeedArticles = async ({
+  db,
+  source,
+  feedArticles,
+  fetchedAt,
+}: {
+  db: Db
+  source: Source
+  feedArticles: FeedArticle[]
+  fetchedAt: Date
+}) => {
+  // 保存済みの記事を読み取ってから保存するまでに、他の処理が記事を変更しないよう、同じトランザクションで実行する
+  await db.transaction(async (tx) => {
+    const savedArticles = await listArticlesByUrls({
+      tx,
+      urls: feedArticles.map(({ url }) => url),
+    })
+    await saveArticles({
+      tx,
+      articlesToSave: buildArticlesToSave({
+        sourceId: source.id,
+        feedArticles,
+        savedArticles,
+        fetchedAt,
+      }),
+    })
+  })
+}
+
 /**
  * 1 つの取得先のフィードを取得し、記事を DB に保存する。
  * フィードの項目がすべて除外された場合は例外を送出する。
@@ -69,7 +104,10 @@ const importSource = async ({
   if (items.length > 0 && feedArticles.length === 0) {
     throw new Error("フィードの項目がすべて除外されました")
   }
-  await saveFeedArticles({ db, sourceId: source.id, feedArticles, fetchedAt })
+  // 取り込む記事がない場合に、他の処理の書き込みを待機させないよう、トランザクションを開始しない
+  if (feedArticles.length > 0) {
+    await saveFeedArticles({ db, source, feedArticles, fetchedAt })
+  }
   console.log(`${source.slug}: ${feedArticles.length} 件を保存しました`)
 }
 

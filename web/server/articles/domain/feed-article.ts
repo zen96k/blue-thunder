@@ -5,6 +5,9 @@ import {
   type ArticleUrl,
   type ArticleUrlError,
 } from "./article-url.ts"
+import { applyFetchedDetails, type Article } from "./article.ts"
+import { normalizeSearchText } from "./search-text.ts"
+import type { SourceId } from "./source.ts"
 
 /**
  * フィードの項目。
@@ -70,3 +73,50 @@ export const removeDuplicateArticles = ({
 }) => [
   ...new Map(feedArticles.map((article) => [article.url, article])).values(),
 ]
+
+/** 保存する記事。新しい記事を含むため、ID を持たない。 */
+export type ArticleToSave = Omit<Article, "id">
+
+/**
+ * フィードの記事のうち、新しい記事と、保存済みの記事から値が変わった記事だけを、保存する値にして返す。
+ * savedArticles には、feedArticles と URL が同じ保存済みの記事を指定する。
+ */
+export const buildArticlesToSave = ({
+  sourceId,
+  feedArticles,
+  savedArticles,
+  fetchedAt,
+}: {
+  sourceId: SourceId
+  feedArticles: FeedArticle[]
+  savedArticles: Article[]
+  fetchedAt: Date
+}): ArticleToSave[] => {
+  const savedArticlesByUrl = new Map(
+    savedArticles.map((article) => [article.url, article]),
+  )
+  return feedArticles.flatMap((feedArticle) => {
+    const savedArticle = savedArticlesByUrl.get(feedArticle.url)
+    if (!savedArticle) {
+      return [
+        {
+          ...feedArticle,
+          sourceId,
+          isLinkBroken: false,
+          searchTitle: normalizeSearchText({ text: feedArticle.title }),
+          createdAt: fetchedAt,
+          updatedAt: fetchedAt,
+          checkedAt: fetchedAt,
+        },
+      ]
+    }
+    const { details, hasChangedValue } = applyFetchedDetails({
+      article: savedArticle,
+      fetched: feedArticle,
+    })
+    const { id: _id, ...savedValues } = savedArticle
+    return hasChangedValue
+      ? [{ ...savedValues, ...details, updatedAt: fetchedAt }]
+      : []
+  })
+}

@@ -1,10 +1,13 @@
 import { describe, expect, it } from "vitest"
 import {
+  buildArticlesToSave,
   MissingTitle,
   MissingUrl,
   parseFeedItem,
   removeDuplicateArticles,
 } from "../../../../../server/articles/domain/feed-article.ts"
+import { parseSourceId } from "../../../../../server/articles/domain/source.ts"
+import { buildArticle } from "../../../../support/build-article.ts"
 
 const BASE_URL = "https://qiita.com/popular-items/feed.atom"
 const FEED_ITEM = {
@@ -71,5 +74,76 @@ describe("removeDuplicateArticles", () => {
 
     // Assert
     expect(feedArticles).toEqual([last, other])
+  })
+})
+
+describe("buildArticlesToSave", () => {
+  const FETCHED_AT = new Date("2027-01-01T00:00:00.000Z")
+  const ZENN_SOURCE_ID = parseSourceId({ id: 2 })
+  const feedArticle = parseFeedItem({
+    item: { ...FEED_ITEM, title: "Ｖｕｅ 入門" },
+    baseUrl: BASE_URL,
+  }).unwrap()
+
+  it("保存済みでない記事は、検索用のタイトルを計算し、取得した日時で追加する", () => {
+    // Act
+    const articlesToSave = buildArticlesToSave({
+      sourceId: ZENN_SOURCE_ID,
+      feedArticles: [feedArticle],
+      savedArticles: [],
+      fetchedAt: FETCHED_AT,
+    })
+
+    // Assert
+    expect(articlesToSave).toEqual([
+      {
+        sourceId: ZENN_SOURCE_ID,
+        url: "https://qiita.com/alice/items/1",
+        isLinkBroken: false,
+        title: "Ｖｕｅ 入門",
+        searchTitle: "vue 入門",
+        author: "alice",
+        publishedAt: new Date("2026-12-01T00:00:00.000Z"),
+        createdAt: FETCHED_AT,
+        updatedAt: FETCHED_AT,
+        checkedAt: FETCHED_AT,
+      },
+    ])
+  })
+
+  it("値が変わった保存済みの記事は、取得した値と更新日時以外を維持する", () => {
+    // Arrange
+    const { id: _id, ...savedValues } = buildArticle({ isLinkBroken: true })
+
+    // Act
+    const articlesToSave = buildArticlesToSave({
+      sourceId: ZENN_SOURCE_ID,
+      feedArticles: [feedArticle],
+      savedArticles: [buildArticle({ isLinkBroken: true })],
+      fetchedAt: FETCHED_AT,
+    })
+
+    // Assert
+    expect(articlesToSave).toEqual([
+      {
+        ...savedValues,
+        title: "Ｖｕｅ 入門",
+        searchTitle: "vue 入門",
+        updatedAt: FETCHED_AT,
+      },
+    ])
+  })
+
+  it("値が変わらない保存済みの記事は、保存の対象にしない", () => {
+    // Act
+    const articlesToSave = buildArticlesToSave({
+      sourceId: ZENN_SOURCE_ID,
+      feedArticles: [feedArticle],
+      savedArticles: [buildArticle({ title: "Ｖｕｅ 入門" })],
+      fetchedAt: FETCHED_AT,
+    })
+
+    // Assert
+    expect(articlesToSave).toEqual([])
   })
 })

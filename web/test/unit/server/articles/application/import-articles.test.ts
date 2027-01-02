@@ -1009,6 +1009,71 @@ describe("importArticles", () => {
       expect(await listSavedArticles({ db })).toEqual([firstRow])
     })
 
+    it("著者だけが変更された記事は、保存した検索用のタイトルを維持する", async () => {
+      // Arrange
+      stubFeeds({ qiita: [QIITA_ENTRY] })
+      await importArticles({ db })
+      await db.update(articles).set({ searchTitle: "古い値" })
+      const [firstRow] = await listSavedArticles({ db })
+      vi.setSystemTime(new Date(SECOND_FETCHED_AT))
+      stubFeeds({ qiita: [{ ...QIITA_ENTRY, authors: ["bob"] }] })
+
+      // Act
+      await importArticles({ db })
+
+      // Assert
+      expect(await listSavedArticles({ db })).toEqual([
+        { ...firstRow, author: "bob", updatedAt: new Date(SECOND_FETCHED_AT) },
+      ])
+    })
+
+    it("投稿日時だけが変更された記事は、保存した検索用のタイトルを維持する", async () => {
+      // Arrange
+      stubFeeds({ qiita: [QIITA_ENTRY] })
+      await importArticles({ db })
+      await db.update(articles).set({ searchTitle: "古い値" })
+      const [firstRow] = await listSavedArticles({ db })
+      vi.setSystemTime(new Date(SECOND_FETCHED_AT))
+      stubFeeds({
+        qiita: [{ ...QIITA_ENTRY, published: "2026-12-03T00:00:00.000Z" }],
+      })
+
+      // Act
+      await importArticles({ db })
+
+      // Assert
+      expect(await listSavedArticles({ db })).toEqual([
+        {
+          ...firstRow,
+          publishedAt: new Date("2026-12-03T00:00:00.000Z"),
+          updatedAt: new Date(SECOND_FETCHED_AT),
+        },
+      ])
+    })
+
+    it("タイトルが変更された記事は、保存した検索用のタイトルが古くても再計算する", async () => {
+      // Arrange
+      stubFeeds({ qiita: [QIITA_ENTRY] })
+      await importArticles({ db })
+      await db.update(articles).set({ searchTitle: "古い値" })
+      const [firstRow] = await listSavedArticles({ db })
+      vi.setSystemTime(new Date(SECOND_FETCHED_AT))
+      stubFeeds({ qiita: [{ ...QIITA_ENTRY, title: "Ｖｕｅ 入門" }] })
+
+      // Act
+      await importArticles({ db })
+
+      // Assert
+      expect(await listSavedArticles({ db })).toEqual([
+        {
+          ...firstRow,
+          title: "Ｖｕｅ 入門",
+          searchTitle: "vue 入門",
+          updatedAt: new Date(SECOND_FETCHED_AT),
+        },
+      ])
+    })
+
     it("投稿日時の差が 1 秒未満で、保存する秒が同じ記事は、更新しない", async () => {
       // Arrange
       stubFeeds({ qiita: [QIITA_ENTRY] })
@@ -1074,6 +1139,27 @@ describe("importArticles", () => {
           checkedAt: secondFetchedAt,
         },
       ])
+    })
+
+    it("保存のトランザクションを開始する直前に他の処理が変更した記事も、フィードの値に更新する", async () => {
+      // Arrange
+      stubFeeds({ qiita: [QIITA_ENTRY] })
+      await importArticles({ db })
+      const transaction = db.transaction.bind(db)
+      vi.spyOn(db, "transaction").mockImplementationOnce(
+        async (...args: Parameters<Db["transaction"]>) => {
+          await db.update(articles).set({ title: "他の処理の値" })
+          return await transaction(...args)
+        },
+      )
+
+      // Act
+      await importArticles({ db })
+
+      // Assert
+      expect((await db.select().from(articles))[0]!.title).toBe(
+        QIITA_ENTRY.title,
+      )
     })
 
     it("変更のない記事も、保存した件数に含めて出力する", async () => {
