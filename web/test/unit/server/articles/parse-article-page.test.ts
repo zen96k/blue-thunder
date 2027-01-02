@@ -1,3 +1,4 @@
+import { fc, test } from "@fast-check/vitest"
 import { describe, expect, it } from "vitest"
 import { parseArticlePage } from "../../../../server/articles/parse-article-page.ts"
 
@@ -10,6 +11,15 @@ const buildZennHtml = ({ pageProps }: { pageProps: unknown }) =>
   `<html><script>window.other = 1</script>
 <script id="__NEXT_DATA__" type="application/json">${JSON.stringify({ props: { pageProps } })}</script>
 <script>window.other = 2</script></html>`
+
+// 実際のページと同じく、HTML のタグと区別できるよう「<」をエスケープして埋め込む
+const escapePage = ({ html, pageData }: { html: string; pageData: unknown }) =>
+  html.replace(JSON.stringify(pageData), () =>
+    JSON.stringify(pageData).replaceAll("<", "\\u003c"),
+  )
+
+const pageText = fc.string({ unit: "grapheme" })
+const pageDate = fc.date({ noInvalidDate: true })
 
 const EMPTY_PAGE = { title: null, author: null, publishedAt: null }
 
@@ -168,4 +178,108 @@ describe("parseArticlePage", () => {
     // Assert
     expect(act).toThrow("ページの形式に対応していない取得先です")
   })
+  test.prop({ title: pageText, author: pageText, publishedAt: pageDate })(
+    "Qiita のページに埋め込まれた値を、前後の空白を除いてそのまま取得する",
+    ({ title, author, publishedAt }) => {
+      // Arrange
+      const pageData = {
+        article: {
+          article: {
+            title,
+            publishedAt: publishedAt.toISOString(),
+            author: { urlName: author },
+          },
+        },
+      }
+      const html = escapePage({ html: buildQiitaHtml({ pageData }), pageData })
+
+      // Act
+      const page = parseArticlePage({ sourceSlug: "qiita", html })
+
+      // Assert
+      expect(page).toEqual({
+        title: title.trim() || null,
+        author: author.trim() || null,
+        publishedAt,
+      })
+    },
+  )
+
+  test.prop({ title: pageText, author: pageText, publishedAt: pageDate })(
+    "Zenn のページに埋め込まれた値を、前後の空白を除いてそのまま取得する",
+    ({ title, author, publishedAt }) => {
+      // Arrange
+      const pageProps = {
+        article: { title, publishedAt: publishedAt.toISOString() },
+        user: { name: author },
+      }
+      const html = escapePage({
+        html: buildZennHtml({ pageProps }),
+        pageData: pageProps,
+      })
+
+      // Act
+      const page = parseArticlePage({ sourceSlug: "zenn", html })
+
+      // Assert
+      expect(page).toEqual({
+        title: title.trim() || null,
+        author: author.trim() || null,
+        publishedAt,
+      })
+    },
+  )
+
+  // 階層の途中の値が異なる場合も確認できるよう、各階層を任意の値に置き換える
+  const pageValue = fc.jsonValue().filter((value) => typeof value !== "string")
+  const buildBrokenObject = <T>(shape: {
+    [Key in keyof T]: fc.Arbitrary<T[Key]>
+  }) => fc.oneof(pageValue, fc.record(shape, { requiredKeys: [] }))
+
+  test.prop({
+    pageData: buildBrokenObject({
+      article: buildBrokenObject({
+        article: buildBrokenObject({
+          title: pageValue,
+          publishedAt: pageValue,
+          author: buildBrokenObject({ urlName: pageValue }),
+        }),
+      }),
+    }),
+  })(
+    "Qiita のページのどの項目にも有効な値がなければ、構造や値の型によらず、例外とせず全ての項目を null とする",
+    ({ pageData }) => {
+      // Arrange
+      const html = escapePage({ html: buildQiitaHtml({ pageData }), pageData })
+
+      // Act
+      const page = parseArticlePage({ sourceSlug: "qiita", html })
+
+      // Assert
+      expect(page).toEqual(EMPTY_PAGE)
+    },
+  )
+
+  test.prop({
+    pageProps: buildBrokenObject({
+      article: buildBrokenObject({ title: pageValue, publishedAt: pageValue }),
+      book: buildBrokenObject({ title: pageValue, publishedAt: pageValue }),
+      user: buildBrokenObject({ name: pageValue }),
+    }),
+  })(
+    "Zenn のページのどの項目にも有効な値がなければ、構造や値の型によらず、例外とせず全ての項目を null とする",
+    ({ pageProps }) => {
+      // Arrange
+      const html = escapePage({
+        html: buildZennHtml({ pageProps }),
+        pageData: pageProps,
+      })
+
+      // Act
+      const page = parseArticlePage({ sourceSlug: "zenn", html })
+
+      // Assert
+      expect(page).toEqual(EMPTY_PAGE)
+    },
+  )
 })

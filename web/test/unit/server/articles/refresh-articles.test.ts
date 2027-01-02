@@ -1,3 +1,4 @@
+import { fc, test } from "@fast-check/vitest"
 import { eq, sql } from "drizzle-orm"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { refreshArticles } from "../../../../server/articles/refresh-articles.ts"
@@ -123,6 +124,19 @@ const listCheckedIds = async () =>
     .filter(({ checkedAt }) => checkedAt.getTime() !== SAVED_AT.getTime())
     .map(({ id }) => id)
 
+const pageText = fc.string({
+  unit: fc.constantFrom("あ", "ア", "漢", "A", "ａ", "1", "&", '"', "🎉"),
+  minLength: 1,
+})
+const pageDate = fc.date({
+  min: new Date("1970-01-01T00:00:00.000Z"),
+  max: new Date("2099-12-31T00:00:00.000Z"),
+  noInvalidDate: true,
+})
+
+const truncateToSecond = ({ date }: { date: Date }) =>
+  new Date(date.toISOString().replace(/\.\d+Z$/, ".000Z"))
+
 const buildFailureMessage = ({ slugs }: { slugs: string[] }) =>
   `記事の確認に失敗した取得先があります: ${slugs.join(", ")}`
 
@@ -239,7 +253,114 @@ describe("refreshArticles", () => {
     })
   })
 
+  describe("リンク切れの判定の繰り返し", () => {
+    test.prop(
+      {
+        initialIsLinkBroken: fc.boolean(),
+        statuses: fc.array(fc.constantFrom(200, 404, 410, 403, 500), {
+          maxLength: 6,
+        }),
+      },
+      { numRuns: 30 },
+    )(
+      "確認を繰り返すと、最後に 200・404・410 のいずれかを返した時点の判定になる",
+      async ({ initialIsLinkBroken, statuses }) => {
+        // Arrange
+        await insertArticles({ seeds: [{ isLinkBroken: initialIsLinkBroken }] })
+
+        // Act
+        for (const status of statuses) {
+          stubFetch({ pages: { [buildUrl({ number: 1 })]: { status } } })
+          await refreshArticles({ db })
+        }
+
+        // Assert
+        const lastStatus = statuses.findLast((status) =>
+          [200, 404, 410].includes(status),
+        )
+        expect((await listSavedArticles())[0]?.isLinkBroken).toBe(
+          lastStatus === undefined ? initialIsLinkBroken : lastStatus !== 200,
+        )
+      },
+      30_000,
+    )
+  })
+
   describe("記事の情報の更新", () => {
+    it("タイトルが同じ記事は、著者が変わっても、保存した検索用のタイトルを維持する", async () => {
+      // Arrange
+      await insertArticles({
+        seeds: [{ author: "bob", searchTitle: "古い値" }],
+      })
+      const [savedRow] = await listSavedArticles()
+      stubFetch()
+
+      // Act
+      await refreshArticles({ db })
+
+      // Assert
+      expect(await listSavedArticles()).toEqual([
+        {
+          ...savedRow,
+          author: "alice",
+          updatedAt: CHECKED_AT,
+          checkedAt: CHECKED_AT,
+        },
+      ])
+    })
+
+    test.prop(
+      {
+        saved: fc.record({
+          title: pageText,
+          author: fc.option(pageText),
+          publishedAt: fc.option(pageDate),
+        }),
+        fetched: fc.record({
+          title: fc.option(pageText),
+          author: fc.option(pageText),
+          publishedAt: fc.option(pageDate),
+        }),
+      },
+      { numRuns: 50 },
+    )(
+      "ページから取得できた項目は新しい値を、取得できない項目は以前の値を保存し、再度確認しても変化しない",
+      async ({ saved, fetched }) => {
+        // Arrange: 全ての記事に取得できない項目があると失敗するため、2 件目は全ての項目を取得できるようにする
+        await insertArticles({ seeds: [saved, {}] })
+        stubFetch({
+          pages: {
+            [buildUrl({ number: 1 })]: {
+              body: buildQiitaBody({
+                title: fetched.title,
+                author: fetched.author,
+                publishedAt: fetched.publishedAt?.toISOString() ?? null,
+              }),
+            },
+          },
+        })
+
+        // Act
+        await refreshArticles({ db })
+        const [firstRow] = await listSavedArticles()
+        vi.setSystemTime(new Date("2027-01-02T00:00:00.000Z"))
+        await refreshArticles({ db })
+
+        // Assert
+        const publishedAt = fetched.publishedAt ?? saved.publishedAt
+        expect(firstRow).toMatchObject({
+          title: fetched.title ?? saved.title,
+          author: fetched.author ?? saved.author,
+          publishedAt: publishedAt && truncateToSecond({ date: publishedAt }),
+        })
+        expect((await listSavedArticles())[0]).toEqual({
+          ...firstRow,
+          checkedAt: new Date("2027-01-02T00:00:00.000Z"),
+        })
+      },
+      30_000,
+    )
+
     it("ページの値が保存した値と同じであれば、checked_at だけを更新する", async () => {
       // Arrange: 保存した日時は秒単位のため、ミリ秒の差は異なる値として扱わない
       await insertArticles({ seeds: [{}] })
@@ -426,6 +547,30 @@ describe("refreshArticles", () => {
       expect(waitTimes).toEqual(Array.from({ length: 1_001 }, () => 1_000))
     })
 
+    it("checked_at には、記事ごとに確認を開始した日時を保存する", async () => {
+      // Arrange: 確認の開始と終了を区別できるよう、ページの取得に 5 秒、記事ごとの待機に 1 秒を要したものとして時計を進める
+      await insertArticles({ seeds: [{}, {}] })
+      vi.stubGlobal("fetch", async () => {
+        vi.setSystemTime(Date.now() + 5_000)
+        return new Response(buildQiitaBody())
+      })
+      vi.mocked(globalThis.setTimeout).mockImplementation(((
+        callback: () => void,
+        ms: number,
+      ) => {
+        vi.setSystemTime(Date.now() + ms)
+        queueMicrotask(callback)
+      }) as typeof setTimeout)
+
+      // Act
+      await refreshArticles({ db })
+
+      // Assert
+      expect(
+        (await listSavedArticles()).map(({ checkedAt }) => checkedAt),
+      ).toEqual([CHECKED_AT, new Date("2027-01-01T00:00:06.000Z")])
+    })
+
     it("記事がなければ、0 件と出力して正常に終了する", async () => {
       // Arrange
       const requestedUrls = stubFetch()
@@ -496,6 +641,32 @@ describe("refreshArticles", () => {
       ])
     })
 
+    it("6 回目の転送先が別のサイトでも、転送の回数の超過として扱う", async () => {
+      // Arrange
+      await insertArticles({ seeds: [{}] })
+      stubFetch({
+        pages: {
+          [buildUrl({ number: 1 })]: { status: 302, location: "/r/1" },
+          "https://qiita.com/r/1": { status: 302, location: "/r/2" },
+          "https://qiita.com/r/2": { status: 302, location: "/r/3" },
+          "https://qiita.com/r/3": { status: 302, location: "/r/4" },
+          "https://qiita.com/r/4": { status: 302, location: "/r/5" },
+          "https://qiita.com/r/5": {
+            status: 302,
+            location: "https://example.com/",
+          },
+        },
+      })
+
+      // Act
+      await refreshArticles({ db })
+
+      // Assert
+      expect(vi.mocked(console.warn).mock.calls).toEqual([
+        [expect.stringContaining("転送が 5 回を超えました")],
+      ])
+    })
+
     it("別のサイトに転送されたら、アクセスせずに確認の失敗とし、次の記事に進む", async () => {
       // Arrange
       await insertArticles({ seeds: [{}, {}] })
@@ -556,6 +727,219 @@ describe("refreshArticles", () => {
   })
 
   describe("確認の失敗", () => {
+    it("通信に失敗したら、エラーの種類と内容を記事の URL と併せて出力する", async () => {
+      // Arrange
+      await insertArticles({ seeds: [{}] })
+      stubFetch({
+        pages: {
+          [buildUrl({ number: 1 })]: { error: new TypeError("fetch failed") },
+        },
+      })
+
+      // Act
+      await refreshArticles({ db })
+
+      // Assert
+      expect(vi.mocked(console.warn).mock.calls).toEqual([
+        [
+          "qiita: 確認に失敗しました（TypeError: fetch failed）: https://qiita.com/alice/items/1",
+        ],
+      ])
+    })
+
+    it("取得先のフィードの URL が不正であれば、記事ごとの確認の失敗として扱う", async () => {
+      // Arrange
+      await insertArticles({ seeds: [{}] })
+      await db
+        .update(sources)
+        .set({ feedUrl: "不正な URL" })
+        .where(eq(sources.slug, "qiita"))
+      stubFetch()
+
+      // Act
+      await refreshArticles({ db })
+
+      // Assert
+      expect(vi.mocked(console.warn).mock.calls).toEqual([
+        [
+          "qiita: 確認に失敗しました（TypeError: Invalid URL）: https://qiita.com/alice/items/1",
+        ],
+      ])
+      expect(await listCheckedIds()).toEqual([1])
+    })
+
+    it("429 を返したら、中止の理由を出力し、確認の失敗に数え、記事ごとの警告は出力しない", async () => {
+      // Arrange
+      await insertArticles({ seeds: [{}] })
+      stubFetch({ pages: { [buildUrl({ number: 1 })]: { status: 429 } } })
+
+      // Act
+      await refreshArticles({ db }).catch(() => {})
+
+      // Assert
+      expect(vi.mocked(console.error).mock.calls).toEqual([
+        ["qiita: 記事の確認に失敗しました"],
+        [new Error("確認を中止しました: アクセスの回数の上限を超えました")],
+      ])
+      expect(vi.mocked(console.log)).toHaveBeenCalledWith(
+        "qiita: 1 件を確認しました（リンク切れ: 0 件、リンク切れの解除: 0 件、値の更新: 0 件、確認の失敗: 1 件）",
+      )
+      expect(console.warn).not.toHaveBeenCalled()
+    })
+
+    it("失敗が 5 件連続したら、5 件目の警告も出力してから中止する", async () => {
+      // Arrange
+      await insertArticles({ seeds: Array.from({ length: 6 }, () => ({})) })
+      stubFetch({
+        pages: buildPages({ from: 1, to: 6, page: { status: 500 } }),
+      })
+
+      // Act
+      await refreshArticles({ db }).catch(() => {})
+
+      // Assert
+      expect(vi.mocked(console.warn).mock.calls).toEqual(
+        [1, 2, 3, 4, 5].map((number) => [
+          `qiita: 確認に失敗しました（HTTP 500）: ${buildUrl({ number })}`,
+        ]),
+      )
+    })
+
+    it("200 を返した全ての記事に取得できない項目があれば、ページの形式の変更の可能性を出力する", async () => {
+      // Arrange
+      await insertArticles({ seeds: [{}] })
+      stubFetch({
+        pages: {
+          [buildUrl({ number: 1 })]: { body: buildQiitaBody({ author: null }) },
+        },
+      })
+
+      // Act
+      await refreshArticles({ db }).catch(() => {})
+
+      // Assert
+      expect(vi.mocked(console.error).mock.calls).toEqual([
+        ["qiita: 記事の確認に失敗しました"],
+        [
+          new Error(
+            "確認した全てのページに取得できない項目があります。ページの形式が変更された可能性があります",
+          ),
+        ],
+      ])
+    })
+
+    it("ページの形式に対応していない取得先があれば、対応していないことを出力する", async () => {
+      // Arrange
+      await insertArticles({ seeds: [{}] })
+      await db
+        .update(sources)
+        .set({ slug: "unknown" })
+        .where(eq(sources.slug, "qiita"))
+      stubFetch()
+
+      // Act
+      await refreshArticles({ db }).catch(() => {})
+
+      // Assert
+      expect(vi.mocked(console.error).mock.calls).toEqual([
+        ["unknown: 記事の確認に失敗しました"],
+        [new Error("ページの形式に対応していない取得先です")],
+      ])
+    })
+
+    it("ページの形式に対応していない取得先でも、確認する記事がなければ正常に終了する", async () => {
+      // Arrange
+      await db
+        .update(sources)
+        .set({ slug: "unknown" })
+        .where(eq(sources.slug, "qiita"))
+      stubFetch()
+
+      // Act
+      await refreshArticles({ db })
+
+      // Assert
+      expect(console.error).not.toHaveBeenCalled()
+    })
+
+    it("両方の取得先が失敗したら、最後のエラーに両方の取得先を登録順に列挙する", async () => {
+      // Arrange: 名前順に並び替える誤りを検知できるよう、登録順と名前順が異なる slug に変更する
+      await insertArticles({ seeds: [{}, { sourceSlug: "zenn" }] })
+      await db
+        .update(sources)
+        .set({ slug: "z-first" })
+        .where(eq(sources.slug, "qiita"))
+      await db
+        .update(sources)
+        .set({ slug: "a-second" })
+        .where(eq(sources.slug, "zenn"))
+      stubFetch()
+
+      // Act
+      const act = async () => await refreshArticles({ db })
+
+      // Assert
+      await expect(act).rejects.toThrow(
+        buildFailureMessage({ slugs: ["z-first", "a-second"] }),
+      )
+    })
+
+    test.prop(
+      {
+        // 連続した失敗が多く発生するよう、失敗の割合を高くする
+        outcomes: fc.string({
+          unit: fc.oneof(
+            { weight: 8, arbitrary: fc.constant("f") },
+            { weight: 1, arbitrary: fc.constantFrom("o", "b") },
+            { weight: 1, arbitrary: fc.constant("r") },
+          ),
+          maxLength: 15,
+          size: "max",
+        }),
+      },
+      { numRuns: 50 },
+    )(
+      "最初の 429 または 5 件連続の失敗で中止し、どちらもなければ全ての記事を確認する",
+      async ({ outcomes }) => {
+        // Arrange: o は 200、b は 404、f は 500、r は 429 を表す
+        const statuses: Record<string, number> = {
+          o: 200,
+          b: 404,
+          f: 500,
+          r: 429,
+        }
+        if (outcomes.length > 0) {
+          await insertArticles({ seeds: [...outcomes].map(() => ({})) })
+        }
+        const requestedUrls = stubFetch({
+          pages: Object.fromEntries(
+            [...outcomes].map((outcome, index) => [
+              buildUrl({ number: index + 1 }),
+              { status: statuses[outcome]! },
+            ]),
+          ),
+        })
+
+        // Act
+        const isSucceeded = await refreshArticles({ db }).then(
+          () => true,
+          () => false,
+        )
+
+        // Assert
+        const abort = /r|f{5}/.exec(outcomes)
+        expect(isSucceeded).toBe(abort === null)
+        const checkedCount =
+          abort === null ? outcomes.length : abort.index + abort[0].length
+        expect(requestedUrls).toEqual(
+          Array.from({ length: checkedCount }, (_, index) =>
+            buildUrl({ number: index + 1 }),
+          ),
+        )
+      },
+      30_000,
+    )
+
     it("通信に失敗しても、残りの記事の確認を継続する", async () => {
       // Arrange
       await insertArticles({ seeds: [{}, {}] })

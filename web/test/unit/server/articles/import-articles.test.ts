@@ -1,3 +1,4 @@
+import { fc, test } from "@fast-check/vitest"
 import { eq, sql } from "drizzle-orm"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { importArticles } from "../../../../server/articles/import-articles.ts"
@@ -221,6 +222,22 @@ const getRequestedSlug = ({
   }
   return slug
 }
+
+// 番号が同じであれば、同じ URL を返す
+const buildNumberedUrl = ({ number }: { number: number }) =>
+  `https://qiita.com/alice/items/${number}`
+
+const feedText = fc.string({
+  unit: fc.constantFrom("あ", "ア", "漢", "A", "ａ", "1", "&", "<", '"', "🎉"),
+  minLength: 1,
+})
+const feedDate = fc
+  .date({
+    min: new Date("1970-01-01T00:00:00.000Z"),
+    max: new Date("2099-12-31T00:00:00.000Z"),
+    noInvalidDate: true,
+  })
+  .map((date) => date.toISOString())
 
 const buildFailureMessage = ({ slugs }: { slugs: string[] }) =>
   `取得に失敗した取得先があります: ${slugs.join(", ")}`
@@ -508,6 +525,107 @@ describe("importArticles", () => {
       // Assert
       expect(console.warn).not.toHaveBeenCalled()
     })
+  })
+
+  describe("任意の URL", () => {
+    test.prop(
+      {
+        scheme: fc.constantFrom(
+          "javascript",
+          "data",
+          "vbscript",
+          "file",
+          "ftp",
+          "mailto",
+          "blob",
+        ),
+        rest: fc.stringMatching(/^[a-z0-9/]{1,10}$/),
+      },
+      { numRuns: 30 },
+    )(
+      "URL のスキームが http・https 以外の記事は、常に除外する",
+      async ({ scheme, rest }) => {
+        // Arrange
+        stubFeeds({
+          qiita: [
+            QIITA_ENTRY,
+            { url: `${scheme}:${rest}`, title: "不正な記事" },
+          ],
+        })
+
+        // Act
+        await importArticles({ db })
+
+        // Assert
+        expect(await listSavedUrls({ db })).toEqual([QIITA_ENTRY.url])
+      },
+      30_000,
+    )
+
+    test.prop(
+      {
+        params: fc.array(
+          fc.oneof(
+            fc.record({
+              isTracking: fc.constant(true),
+              text: fc.constantFrom(
+                "utm_source=a",
+                "utm_",
+                "%75tm_medium=b",
+                "utm%5Fcampaign=c",
+                "utm_%ZZ=d",
+              ),
+            }),
+            fc.record({
+              isTracking: fc.constant(false),
+              text: fc.constantFrom(
+                "",
+                "a=1",
+                "a=2",
+                "q=a%20b",
+                "q=a+b",
+                "q=utm_source",
+                "utm=1",
+                "xutm_a=1",
+                "UTM_source=1",
+                "%ZZ=1",
+              ),
+            }),
+          ),
+        ),
+      },
+      { numRuns: 50 },
+    )(
+      "計測用のクエリだけを除き、残りのクエリの表記と順序を維持する",
+      async ({ params }) => {
+        // Arrange
+        const buildUrl = ({ texts }: { texts: string[] }) =>
+          texts.length === 0
+            ? buildNumberedUrl({ number: 1 })
+            : `${buildNumberedUrl({ number: 1 })}?${texts.join("&")}`
+        stubFeeds({
+          qiita: [
+            {
+              url: buildUrl({ texts: params.map(({ text }) => text) }),
+              title: "記事 1",
+            },
+          ],
+        })
+
+        // Act
+        await importArticles({ db })
+
+        // Assert
+        expect(await listSavedUrls({ db })).toEqual([
+          buildUrl({
+            texts: params
+              .filter(({ isTracking }) => !isTracking)
+              .map(({ text }) => text),
+          }),
+        ])
+      },
+      30_000,
+    )
   })
 
   describe("URL の整形", () => {
@@ -875,7 +993,272 @@ describe("importArticles", () => {
     })
   })
 
+  describe("保存済みの記事を含むフィードの取得", () => {
+    it("内容が同じで、保存した検索用のタイトルだけが古い記事は、更新しない", async () => {
+      // Arrange
+      stubFeeds({ qiita: [QIITA_ENTRY] })
+      await importArticles({ db })
+      await db.update(articles).set({ searchTitle: "古い値" })
+      const [firstRow] = await listSavedArticles({ db })
+      vi.setSystemTime(new Date(SECOND_FETCHED_AT))
+
+      // Act
+      await importArticles({ db })
+
+      // Assert
+      expect(await listSavedArticles({ db })).toEqual([firstRow])
+    })
+
+    it("投稿日時の差が 1 秒未満で、保存する秒が同じ記事は、更新しない", async () => {
+      // Arrange
+      stubFeeds({ qiita: [QIITA_ENTRY] })
+      await importArticles({ db })
+      const [firstRow] = await listSavedArticles({ db })
+      vi.setSystemTime(new Date(SECOND_FETCHED_AT))
+      stubFeeds({
+        qiita: [{ ...QIITA_ENTRY, published: "2026-12-01T00:00:00.999Z" }],
+      })
+
+      // Act
+      await importArticles({ db })
+
+      // Assert
+      expect(await listSavedArticles({ db })).toEqual([firstRow])
+    })
+
+    it("新しい記事は追加し、変更された記事は更新し、変更のない記事は維持する", async () => {
+      // Arrange
+      const unchangedEntry = { ...QIITA_ENTRY, title: "変更のない記事" }
+      const changedEntry = {
+        ...QIITA_ENTRY,
+        url: buildNumberedUrl({ number: 2 }),
+        title: "変更前の記事",
+      }
+      stubFeeds({ qiita: [unchangedEntry, changedEntry] })
+      await importArticles({ db })
+      const [unchangedRow, changedRow] = await listSavedArticles({ db })
+      vi.setSystemTime(new Date(SECOND_FETCHED_AT))
+      stubFeeds({
+        qiita: [
+          {
+            ...QIITA_ENTRY,
+            url: buildNumberedUrl({ number: 3 }),
+            title: "新しい記事",
+          },
+          { ...changedEntry, title: "変更後の記事" },
+          unchangedEntry,
+        ],
+      })
+
+      // Act
+      await importArticles({ db })
+
+      // Assert
+      const secondFetchedAt = new Date(SECOND_FETCHED_AT)
+      expect(await listSavedArticles({ db })).toEqual([
+        unchangedRow,
+        {
+          ...changedRow,
+          title: "変更後の記事",
+          searchTitle: "変更後の記事",
+          updatedAt: secondFetchedAt,
+        },
+        {
+          ...unchangedRow,
+          id: expect.any(Number),
+          url: buildNumberedUrl({ number: 3 }),
+          title: "新しい記事",
+          searchTitle: "新しい記事",
+          createdAt: secondFetchedAt,
+          updatedAt: secondFetchedAt,
+          checkedAt: secondFetchedAt,
+        },
+      ])
+    })
+
+    it("変更のない記事も、保存した件数に含めて出力する", async () => {
+      // Arrange
+      stubFeeds({ qiita: [QIITA_ENTRY] })
+      await importArticles({ db })
+      vi.mocked(console.log).mockClear()
+
+      // Act
+      await importArticles({ db })
+
+      // Assert
+      expect(console.log).toHaveBeenCalledWith("qiita: 1 件を保存しました")
+    })
+
+    it("変更のない記事を再度取得しても id を維持し、その後に追加した記事の id はより大きくなる", async () => {
+      // Arrange: 投稿日時が同じ記事は、id の大きい順に一覧に表示される
+      stubFeeds({ qiita: [QIITA_ENTRY] })
+      await importArticles({ db })
+      const [firstRow] = await listSavedArticles({ db })
+      await importArticles({ db })
+      stubFeeds({
+        qiita: [
+          { ...QIITA_ENTRY, url: buildNumberedUrl({ number: 2 }) },
+          QIITA_ENTRY,
+        ],
+      })
+
+      // Act
+      await importArticles({ db })
+
+      // Assert
+      const [oldRow, newRow] = await listSavedArticles({ db })
+      expect(oldRow).toEqual(firstRow)
+      expect(newRow?.url).toBe(buildNumberedUrl({ number: 2 }))
+      expect(newRow!.id).toBeGreaterThan(firstRow!.id)
+    })
+
+    it("他の取得先から保存したリンク切れの記事の著者が変更されたら、取得先とリンク切れの判定を維持して更新する", async () => {
+      // Arrange
+      stubFeeds({ qiita: [QIITA_ENTRY] })
+      await importArticles({ db })
+      await db.update(articles).set({ isLinkBroken: true })
+      const [firstRow] = await listSavedArticles({ db })
+      vi.setSystemTime(new Date(SECOND_FETCHED_AT))
+      stubFeeds({ zenn: [{ ...QIITA_ENTRY, authors: ["bob"] }] })
+
+      // Act
+      await importArticles({ db })
+
+      // Assert
+      expect(await listSavedArticles({ db })).toEqual([
+        { ...firstRow, author: "bob", updatedAt: new Date(SECOND_FETCHED_AT) },
+      ])
+    })
+
+    it("他の取得先から保存した記事でも、内容が変化しなければ更新しない", async () => {
+      // Arrange
+      stubFeeds({ qiita: [QIITA_ENTRY] })
+      await importArticles({ db })
+      const [firstRow] = await listSavedArticles({ db })
+      vi.setSystemTime(new Date(SECOND_FETCHED_AT))
+      stubFeeds({ zenn: [QIITA_ENTRY] })
+
+      // Act
+      await importArticles({ db })
+
+      // Assert
+      expect(await listSavedArticles({ db })).toEqual([firstRow])
+    })
+
+    test.prop(
+      {
+        saved: fc.record({
+          title: feedText,
+          author: fc.option(feedText),
+          published: fc.option(feedDate),
+        }),
+        fetched: fc.record({
+          title: feedText,
+          author: fc.option(feedText),
+          published: fc.option(feedDate),
+        }),
+      },
+      { numRuns: 50 },
+    )(
+      "フィードにある項目は新しい値を、ない項目は以前の値を保存し、同じフィードを再度取得しても変化しない",
+      async ({ saved, fetched }) => {
+        // Arrange
+        const buildEntry = ({
+          title,
+          author,
+          published,
+        }: typeof fetched): Entry => ({
+          url: QIITA_ENTRY.url,
+          title,
+          authors: author === null ? [] : [author],
+          published: published ?? undefined,
+        })
+        stubFeeds({ qiita: [buildEntry(saved)] })
+        await importArticles({ db })
+        stubFeeds({ qiita: [buildEntry(fetched)] })
+
+        // Act
+        vi.setSystemTime(new Date(SECOND_FETCHED_AT))
+        await importArticles({ db })
+        const secondRows = await listSavedArticles({ db })
+        vi.setSystemTime(new Date("2026-12-14T00:00:00.000Z"))
+        await importArticles({ db })
+
+        // Assert: DB には秒単位で保存される
+        const published = fetched.published ?? saved.published
+        expect(secondRows).toEqual([
+          expect.objectContaining({
+            title: fetched.title,
+            author: fetched.author ?? saved.author,
+            publishedAt:
+              published && new Date(published.replace(/\.\d+Z$/, ".000Z")),
+          }),
+        ])
+        expect(await listSavedArticles({ db })).toEqual(secondRows)
+      },
+      30_000,
+    )
+  })
+
   describe("URL の重複", () => {
+    it("重複した記事は、最初に出現した位置の順で追加する", async () => {
+      // Arrange
+      const firstUrl = buildNumberedUrl({ number: 1 })
+      const secondUrl = buildNumberedUrl({ number: 2 })
+      stubFeeds({
+        qiita: [
+          { url: firstUrl, title: "A" },
+          { url: secondUrl, title: "B" },
+          { url: firstUrl, title: "A の後の記事" },
+        ],
+      })
+
+      // Act
+      await importArticles({ db })
+
+      // Assert
+      const savedRows = await db.select().from(articles).orderBy(articles.id)
+      expect(savedRows.map(({ title }) => title)).toEqual(["A の後の記事", "B"])
+    })
+
+    test.prop(
+      {
+        entries: fc.array(
+          fc.record({
+            // 重複が多く発生するよう、番号の種類を少なくする
+            number: fc.integer({ min: 1, max: 4 }),
+            title: fc.integer({ min: 1, max: 99 }).map((id) => `記事 ${id}`),
+          }),
+          { minLength: 1 },
+        ),
+      },
+      { numRuns: 30 },
+    )(
+      "どのように重複しても、URL ごとに最後の記事を、最初に出現した順で 1 件ずつ保存する",
+      async ({ entries }) => {
+        // Arrange
+        stubFeeds({
+          qiita: entries.map(({ number, title }) => ({
+            url: buildNumberedUrl({ number }),
+            title,
+          })),
+        })
+
+        // Act
+        await importArticles({ db })
+
+        // Assert
+        const savedRows = await db.select().from(articles).orderBy(articles.id)
+        expect(savedRows.map(({ url, title }) => ({ url, title }))).toEqual(
+          [...new Set(entries.map(({ number }) => number))].map((number) => ({
+            url: buildNumberedUrl({ number }),
+            title: entries.findLast((entry) => entry.number === number)!.title,
+          })),
+        )
+      },
+      30_000,
+    )
+
     it("同じフィードの中で utm_* を除去すると同じ URL になる記事は、後に出現した方を 1 件だけ保存する", async () => {
       // Arrange
       stubFeeds({
@@ -1061,6 +1444,72 @@ describe("importArticles", () => {
       expect(await listSavedUrls({ db })).toEqual(
         SAVED_URLS[getRequestedSlug({ requests, index: 1 })],
       )
+    })
+
+    it("HTTP 500 が返されたら、見出しに続けてステータスコードを出力する", async () => {
+      // Arrange
+      stubFeeds({ qiita: [QIITA_ENTRY], failingSlug: "qiita" })
+
+      // Act
+      await importArticles({ db }).catch(() => {})
+
+      // Assert
+      expect(vi.mocked(console.error).mock.calls).toEqual([
+        ["qiita: 取得に失敗しました"],
+        [new Error("HTTP 500")],
+      ])
+    })
+
+    it("通信に失敗したら、見出しに続けて発生したエラーをそのまま出力する", async () => {
+      // Arrange
+      const networkError = new TypeError("fetch failed")
+      vi.stubGlobal("fetch", async () => {
+        throw networkError
+      })
+
+      // Act
+      await importArticles({ db }).catch(() => {})
+
+      // Assert
+      const errorCalls = vi.mocked(console.error).mock.calls
+      expect(errorCalls).toEqual([
+        ["qiita: 取得に失敗しました"],
+        [networkError],
+        ["zenn: 取得に失敗しました"],
+        [networkError],
+      ])
+      // toEqual では、内容が同じ別のエラーも一致するため、同じオブジェクトであることも確認する
+      expect(errorCalls[1]?.[0]).toBe(networkError)
+      expect(errorCalls[3]?.[0]).toBe(networkError)
+    })
+
+    it("保存済みの記事の更新に失敗したら、同じフィードの新しい記事も追加しない", async () => {
+      // Arrange
+      stubFeeds({ qiita: [QIITA_ENTRY] })
+      await importArticles({ db })
+      const savedRows = await listSavedArticles({ db })
+      stubFeeds({
+        qiita: [
+          { url: buildNumberedUrl({ number: 2 }), title: "新しい記事" },
+          { ...QIITA_ENTRY, title: "変更後の記事" },
+        ],
+      })
+      // トランザクションの使用漏れを検知できるよう、先に追加した記事を取り消さない RAISE(FAIL) を使用する
+      await db.run(sql`
+        create trigger fail_update before update on articles
+        begin
+          select raise(fail, '更新の失敗');
+        end
+      `)
+
+      // Act
+      const act = async () => await importArticles({ db })
+
+      // Assert
+      await expect(act).rejects.toThrow(
+        buildFailureMessage({ slugs: ["qiita"] }),
+      )
+      expect(await listSavedArticles({ db })).toEqual(savedRows)
     })
 
     it("フィードに記事がない取得先は、0 件の成功とする", async () => {
